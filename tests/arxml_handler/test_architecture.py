@@ -10,7 +10,6 @@ from compare_tool.arxml_handler import file_transaction
 from compare_tool.arxml_handler.architecture import ADDITIONS_FILE
 from compare_tool.arxml_handler.arxml_parser import NS, Dataset, PatcherError, descendants
 from compare_tool.arxml_handler.diff_engine import scan
-from compare_tool.arxml_handler.cli import main
 from compare_tool.arxml_handler.patch_engine import _container, apply_patch, revert_patch
 
 
@@ -340,20 +339,13 @@ def test_undo_failure_after_new_file_deletion_is_retryable(tmp_path, monkeypatch
     assert not (master / ADDITIONS_FILE).exists()
 
 
-def test_cli_architecture_report(tmp_path):
+def test_apply_report_records_the_architecture_file(tmp_path):
     master, source = datasets(
         tmp_path, component(ports=False), DATATYPE + interface(element()) + component(), split=True
     )
-    report = tmp_path / "report"
-    assert (
-        main(["--master", str(master), "--source", str(source), "--apply", "--report", str(report)])
-        == 0
-    )
-    import json
-
-    exported = json.loads((report / "patch_report.json").read_text())
-    assert exported["created_files"] == [str(ADDITIONS_FILE)]
-    assert exported["warnings"]
+    result = apply_patch(scan(master, source))
+    assert [str(p) for p in result.report["created_files"]] == [str(ADDITIONS_FILE)]
+    assert result.report["warnings"]
 
 
 @pytest.mark.parametrize("direction", ["R", "P"])

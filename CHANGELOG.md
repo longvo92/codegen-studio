@@ -9,6 +9,8 @@ All notable changes to this project are documented here. Versions follow
 - `--exit-zero` and `--skip-var-renames` are removed from the CLI and Settings. Variable swaps the quick check used to fold are real changes again.
 - **Code Check results are `PASS`, `FAIL`, `INCOMPLETE` or `NOT CHECKED`.** `PASS WITH EXCEPTIONS` is gone: ignored items, scoped exceptions and skipped rules now give `PASS` (exit `0`, as before) and stay listed with their counts.
 - Every Code Check rule finding is a **codegen error** (C and ARXML disagree) or a **rule violation** (your policy); read and input problems are typed `input`. The terminal shows the type per finding; JSON and SARIF carry `category`.
+- **Auto Fix in the terminal.** `--check-current` always prints whether Auto Fix can fix the codegen errors (`Auto Fix: available (N)` or `blocked` with the reasons). `--auto-fix` applies it: all or nothing, rule violations untouched, then the check runs again; the terminal lists the changed ARXML files and JSON adds an `auto_fix` block.
+- The separate ARXML Handler CLI (`--arxml-handler`) and the repair preview flags (`--fix-auto`, `--fix-master`, `--fix-source`, `--fix-stage`) are removed.
 - The viewer no longer has a **Regeneration advisories** panel; the HTML report and the terminal still list them. Saved panel layouts reset once.
 
 ### Upgrade notes
@@ -23,6 +25,8 @@ If you script this tool:
 | `settings.yaml` with `compare.skip_var_renames` / `compare.exit_zero` | Still loads, with a warning; the key is ignored and dropped on the next save. |
 | JSON `settings.skip_var_renames`, `settings.exit_zero`, top-level `quick_check` | No longer written; the schema stays `1`, so read them as optional. |
 | `current_check.status == "PASS WITH EXCEPTIONS"` (JSON) | Treat it as `PASS`; read `coverage.ignored`, `coverage.exceptions` and `coverage.skipped_findings` for the exceptions. The `current_check` block is now `schema: 2`. |
+| `--arxml-handler --master M --source S [--apply]` | `--check-current CURRENT --auto-fix` (finds Master and Source itself; the codegen folder and XSD come from `--config` `repair`). |
+| `--check-current C --fix-auto [--fix-stage DIR]`, `--fix-master`/`--fix-source` | `--check-current C` prints the Auto Fix line; add `--auto-fix` to apply. |
 | Parsing `!! [FAIL] RULE file:line -- detail` from the terminal | The type now follows the location: `!! [FAIL] RULE file:line (codegen error) -- detail`. |
 
 ## [4.0.0] — 2026-11-19

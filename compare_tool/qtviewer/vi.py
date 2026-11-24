@@ -123,8 +123,8 @@ VI = {
     "Put this view's panels back where they start.": 'Đưa các panel của view này về vị trí ban đầu.',
     'Select a failed finding with a suggested fix.': 'Chọn một finding lỗi có đề xuất sửa.',
     # automatic ARXML repair inputs (fix_sources.py)
-    'Run Code Check on a working folder to locate Master and generated Source ARXML.':
-        'Chạy Code Check trên thư mục làm việc để tìm Master và Source ARXML đã generate.',
+    'Auto Fix needs a working CURRENT folder and its generated ARXML.':
+        'Auto Fix cần một thư mục CURRENT làm việc và ARXML đã generate của nó.',
     'Looking for the generated ARXML and checking the repair…': 'Đang tìm ARXML đã generate và kiểm tra bản sửa…',
     'Preview the fix again: repair settings changed.': 'Hãy xem trước bản sửa lại: cài đặt sửa ARXML đã thay đổi.',
     'No finding here can be repaired from generated ARXML.': 'Không có finding nào sửa được từ ARXML đã generate.',
@@ -141,8 +141,8 @@ VI = {
         'Thư mục codegen {} nằm trong CURRENT; Code Check cũng đã đọc nó.',
     'CURRENT ARXML could not be read; fix the scan errors first.':
         'Không đọc được ARXML của CURRENT; hãy sửa lỗi quét trước.',
-    'The failing runnables are defined in several ARXML folders ({}); use the ARXML Handler.':
-        'Các runnable lỗi được định nghĩa ở nhiều thư mục ARXML ({}); hãy dùng Xử lý ARXML.',
+    'The failing runnables are defined in several ARXML folders ({}); regenerate the code.':
+        'Các runnable lỗi được định nghĩa ở nhiều thư mục ARXML ({}); hãy gen lại code.',
     'The failing runnables have no definition in CURRENT ARXML.':
         'Các runnable lỗi không có định nghĩa trong ARXML của CURRENT.',
     '{} could not be read: {}': 'Không đọc được {}: {}',
@@ -437,7 +437,28 @@ VI = {
     'Run Code Check again before inspecting source.': 'Chạy lại Code Check trước khi xem mã nguồn.',
     'Run Code Check on a working folder to preview a repair.': 'Chạy Code Check trên thư mục làm việc để xem trước bản sửa.',
     '{}\nRecheck: {} resolved · {} remaining · {} new FAIL': '{}\nKiểm tra lại: {} đã hết · {} còn lại · {} FAIL mới',
-    'Can fix: review the validated ARXML additions before applying.': 'Có thể sửa: xem trước các bổ sung ARXML đã kiểm chứng rồi mới áp dụng.',
+    'Auto Fix can fix this.': 'Auto Fix sửa được lỗi này.',
+    'Auto Fix is blocked; see the reasons below.': 'Auto Fix bị chặn; xem lý do bên dưới.',
+    # Auto Fix (fix_suggestions.plan_auto_fix / apply_auto_fix)
+    'Auto Fix: available ({})': 'Auto Fix: sửa được ({})',
+    'Auto Fix: no codegen errors to fix': 'Auto Fix: không có lỗi codegen cần sửa',
+    'Auto Fix: blocked': 'Auto Fix: bị chặn',
+    'Code Check is incomplete; fix the input errors first.':
+        'Code Check chưa hoàn tất; hãy sửa lỗi input trước.',
+    'CURRENT is a temporary copy (ZIP or Git revision); Auto Fix only writes to a folder.':
+        'CURRENT là bản sao tạm (ZIP hoặc Git revision); Auto Fix chỉ ghi vào thư mục.',
+    '{} codegen error(s) cannot be fixed automatically; regenerate the code.':
+        '{} lỗi codegen không sửa tự động được, cần gen lại code.',
+    'Auto Fix requires lxml. Install codegen-compare-tool[arxml].':
+        'Auto Fix cần lxml. Cài codegen-compare-tool[arxml].',
+    'CURRENT could not be read: {}': 'Không đọc được CURRENT: {}',
+    '{} codegen error(s) are not resolved by the generated ARXML; regenerate the code.':
+        '{} lỗi codegen không được ARXML đã generate giải quyết, cần gen lại code.',
+    'Auto Fix is not available for this result.': 'Auto Fix không dùng được cho kết quả này.',
+    'CURRENT changed since Code Check. Run Code Check again.':
+        'CURRENT đã thay đổi sau Code Check. Hãy chạy lại Code Check.',
+    'Auto Fix could not write: {}': 'Auto Fix không ghi được: {}',
+    'Undo failed: {}': 'Undo thất bại: {}',
     'Compare the missing declaration against the generated Source ARXML.': 'Đối chiếu khai báo bị thiếu với Source ARXML đã generate.',
     'Resolve the runnable ownership before attempting an ARXML repair.': 'Xác định đúng runnable trước khi sửa ARXML.',
     'Align the runnable access mode in the model and regenerate C and ARXML.': 'Chỉnh access mode của runnable trong model rồi generate lại C và ARXML.',

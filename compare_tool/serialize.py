@@ -153,8 +153,13 @@ def current_check_block(check, policy=None):
     return block
 
 
-def build_current(check, root, exit_code, label=None, policy=None, settings=None):
-    """JSON document for ``--check-current``: no comparison, one CURRENT tree."""
+def build_current(check, root, exit_code, label=None, policy=None, settings=None,
+                  auto_fix=None):
+    """JSON document for ``--check-current``: no comparison, one CURRENT tree.
+
+    ``auto_fix`` records the Auto Fix decision (``requested``, ``available``,
+    ``applied``, ``count``, ``changed_files``, ``blockers``); after an applied
+    fix, ``check`` and ``exit_code`` are the post-fix result."""
     doc = {
         'schema': SCHEMA,
         'kind': 'current-check',
@@ -169,6 +174,8 @@ def build_current(check, root, exit_code, label=None, policy=None, settings=None
         doc['current_label'] = label
     if settings is not None:
         doc['settings'] = _jsonable(settings)
+    if auto_fix is not None:
+        doc['auto_fix'] = _jsonable(auto_fix)
     return doc
 
 

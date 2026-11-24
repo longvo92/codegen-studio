@@ -1,7 +1,11 @@
-"""Read-only remediation guidance for CURRENT checks. The writer is optional."""
+"""Remediation guidance and Auto Fix for CURRENT checks.
+
+Auto Fix (``plan_auto_fix`` / ``apply_auto_fix`` / ``undo_auto_fix``) is the one
+engine behind the Code Check button and ``--auto-fix``. Writing needs lxml."""
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,12 +63,12 @@ def suggestion(finding, assessment=None) -> Message | None:
     reason = finding["reason"]
     if candidate(finding):
         if assessment and finding_key(finding) in assessment.related:
-            return Message("Can fix: review the validated ARXML additions before applying.")
+            return Message("Auto Fix can fix this.")
         if assessment and finding_key(finding) in assessment.messages:
             return assessment.messages[finding_key(finding)]
         if assessment:
             return assessment.status
-        return Message("Run Code Check on a working folder to locate Master and generated Source ARXML.")
+        return Message("Auto Fix needs a working CURRENT folder and its generated ARXML.")
     if reason in _ADDITIVE:
         if not finding.get("runnable"):
             return Message("Resolve the runnable ownership before attempting an ARXML repair.")
@@ -229,3 +233,212 @@ def assess_auto_fix(root, original, config=None, exclude=(), ignore=None, *,
     if result.plan is None:
         sources.close()
     return result
+
+
+# --- Auto Fix: one all-or-nothing repair of every codegen FAIL ----------------
+
+
+class AutoFixError(Exception):
+    """Auto Fix refused or failed to write. ``result`` keeps the patch
+    transaction when one started (``can_revert`` tells whether a recovery is
+    needed); it is None when nothing was written."""
+
+    def __init__(self, message, result=None):
+        super().__init__(str(message))
+        self.message = message
+        self.result = result
+
+
+@dataclass(eq=False)
+class AutoFix:
+    """What Auto Fix would do for one Code Check result.
+
+    ``available`` only when every codegen FAIL is resolved by a validated plan
+    whose copy-check shows no new FAIL; otherwise ``blockers`` say why, one per
+    cause. ``count`` is the number of codegen FAILs it fixes. Close it (or use
+    it as a context manager) once no apply will follow: it owns a staged copy
+    of the generated ARXML."""
+    root: Path
+    available: bool = False
+    count: int = 0
+    blockers: list = field(default_factory=list)
+    targets: tuple = ()
+    assessment: Any = None
+    xsd: Any = None
+    exclude: tuple = ()
+    fingerprint: Any = None
+
+    @property
+    def fixes(self):
+        """Finding keys Auto Fix resolves -- the rows a UI marks fixable."""
+        return frozenset(self.targets) if self.available else frozenset()
+
+    def close(self):
+        sources = self.assessment.sources if self.assessment is not None else None
+        if sources is not None:
+            sources.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
+
+    def summary(self) -> Message:
+        """The one fixability line every front end shows."""
+        if self.available:
+            return Message("Auto Fix: available ({})", self.count)
+        if not self.blockers:
+            return Message("Auto Fix: no codegen errors to fix")
+        return Message("Auto Fix: blocked")
+
+
+def auto_fix_suggestion(finding, fix=None) -> Message | None:
+    """Per-finding guidance that agrees with the all-or-nothing Auto Fix
+    decision: a finding is "fixable" only when the whole fix is available, and
+    a blocked fix never reads as fixable on any one row."""
+    if fix is None or not candidate(finding):
+        return suggestion(finding)
+    key = finding_key(finding)
+    if key in fix.fixes:
+        return Message("Auto Fix can fix this.")
+    assessment = fix.assessment
+    if assessment is not None and key in assessment.messages:
+        return assessment.messages[key]
+    if fix.blockers:
+        return Message("Auto Fix is blocked; see the reasons below.")
+    return suggestion(finding)
+
+
+def codegen_failures(check):
+    """The findings Auto Fix is all-or-nothing over: codegen errors at FAIL.
+    Rule violations never block it and are never touched; a WARN codegen
+    finding does not block it either."""
+    return [f for f in check.findings
+            if f.get("category") == consistency.CODEGEN and f.get("severity") == "fail"]
+
+
+def _fingerprint(root, exclude):
+    """Content of every CURRENT file Code Check reads, so a write can refuse
+    when the folder changed after the plan was made."""
+    digest = hashlib.sha256()
+    for rel in sorted(list_files(root)):
+        if Path(rel).suffix.lower() not in {".c", ".arxml"} or consistency._matches(rel, exclude):
+            continue
+        digest.update(rel.encode("utf-8") + b"\0")
+        digest.update((Path(root) / rel).read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def plan_auto_fix(root, check, config=None, exclude=(), ignore=None, *,
+                  codegen_root="", xsd=None, writable=True) -> AutoFix:
+    """Decide Auto Fix for ``check`` without writing anything.
+
+    The same function backs the GUI button, ``--check-current`` (which prints
+    :meth:`AutoFix.summary` and the blockers) and ``--auto-fix``."""
+    root = Path(root).resolve()
+    exclude = tuple(exclude)
+    fix = AutoFix(root, xsd=xsd or None, exclude=exclude)
+    if check.exit_code == 2:
+        fix.blockers.append(Message("Code Check is incomplete; fix the input errors first."))
+        return fix
+    targets = codegen_failures(check)
+    fix.targets = tuple(finding_key(f) for f in targets)
+    if not targets:
+        return fix
+    if not writable:
+        fix.blockers.append(Message(
+            "CURRENT is a temporary copy (ZIP or Git revision); Auto Fix only writes to a folder."))
+        return fix
+    manual = [f for f in targets if not candidate(f)]
+    if manual:
+        fix.blockers.append(Message(
+            "{} codegen error(s) cannot be fixed automatically; regenerate the code.", len(manual)))
+        return fix
+    try:
+        from .arxml_handler import scan  # noqa: F401  -- lxml is needed to plan at all
+    except ImportError:
+        fix.blockers.append(Message("Auto Fix requires lxml. Install codegen-compare-tool[arxml]."))
+        return fix
+    try:
+        fix.fingerprint = _fingerprint(root, exclude)
+    except OSError as exc:
+        fix.blockers.append(Message("CURRENT could not be read: {}", exc))
+        return fix
+    assessment = assess_auto_fix(root, check, config, exclude, ignore, codegen_root=codegen_root, xsd=xsd)
+    fix.assessment = assessment
+    if assessment.plan is None:
+        seen = set()
+        for message in [assessment.status] + list(assessment.messages.values()):
+            if message is not None and str(message) not in seen:
+                seen.add(str(message))
+                fix.blockers.append(message)
+        return fix
+    unresolved = [f for f in targets if finding_key(f) not in assessment.related]
+    if unresolved:
+        fix.blockers.append(Message(
+            "{} codegen error(s) are not resolved by the generated ARXML; regenerate the code.",
+            len(unresolved)))
+        fix.close()
+        return fix
+    fix.available, fix.count = True, len(targets)
+    return fix
+
+
+def apply_auto_fix(fix: AutoFix):
+    """Write the validated plan of an available Auto Fix into CURRENT.
+
+    Re-verifies first: CURRENT (C and ARXML) must be byte-identical to when the
+    plan was made, and the patch engine re-checks Master and the staged Source.
+    The write is one transaction -- an ordinary failure rolls every file back.
+    Returns the transaction record for :func:`undo_auto_fix`; raises
+    :class:`AutoFixError` (nothing written, or rolled back, unless its
+    ``result.can_revert`` says a recovery is needed)."""
+    if not fix.available or fix.assessment is None or fix.assessment.plan is None:
+        raise AutoFixError(Message("Auto Fix is not available for this result."))
+    try:
+        try:
+            unchanged = _fingerprint(fix.root, fix.exclude) == fix.fingerprint
+        except OSError as exc:
+            raise AutoFixError(Message("CURRENT could not be read: {}", exc)) from exc
+        if not unchanged:
+            raise AutoFixError(Message("CURRENT changed since Code Check. Run Code Check again."))
+        from .arxml_handler import apply_patch
+        from .arxml_handler.arxml_parser import PatcherError
+        from .arxml_handler.file_transaction import TransactionError
+
+        try:
+            return apply_patch(fix.assessment.plan, fix.xsd)
+        except TransactionError as exc:
+            raise AutoFixError(Message("Auto Fix could not write: {}", exc), exc.result) from exc
+        except (PatcherError, OSError, ValueError) as exc:
+            raise AutoFixError(Message("Auto Fix could not write: {}", exc)) from exc
+    finally:
+        # a plan is used once: the next attempt plans again from a new check
+        fix.close()
+        fix.available = False
+
+
+def changed_files(result, root):
+    """CURRENT-relative POSIX paths of the files an Auto Fix wrote."""
+    root = Path(root).resolve()
+    out = []
+    for rel in result.changed_files:
+        path = (Path(result.master_folder) / rel).resolve()
+        try:
+            out.append(path.relative_to(root).as_posix())
+        except ValueError:
+            out.append(path.as_posix())
+    return sorted(out)
+
+
+def undo_auto_fix(result):
+    """Restore the bytes and timestamps the last Auto Fix replaced."""
+    from .arxml_handler import revert_patch
+    from .arxml_handler.arxml_parser import PatcherError
+
+    try:
+        return revert_patch(result)
+    except (PatcherError, OSError) as exc:
+        raise AutoFixError(Message("Undo failed: {}", exc), result) from exc

@@ -39,7 +39,7 @@ def test_verified_repair_and_undo_preserve_source(inputs):
     original = current_tree_check(master)
     finding = original.findings[0]
     assert finding["reason"] == "NO_MATCHING_PORT_DATAELEMENT"
-    assert "locate Master and generated Source" in suggestion(finding)
+    assert "needs a working CURRENT folder" in suggestion(finding)
     before_master, before_source = snapshot(master), snapshot(source)
 
     result = assess_fix(master, master, source, original)
@@ -105,38 +105,30 @@ def test_preview_blocks_duplicate_and_outside_master(inputs):
     assert "preflight blocked" in duplicate.status
 
 
-def test_cli_keeps_verdict_and_requires_explicit_apply(inputs, capsys):
-    master, source = create_case(inputs)
-    args = ["--check-current", str(master), "--fix-master", str(master),
-            "--fix-source", str(source)]
-    assert not viewer_requested(args)
-    before = snapshot(master)
-    assert main(args) == 1
-    output = capsys.readouterr().out
-    assert "Suggested fix: Can fix" in output
-    assert "[FIX] RunnableAccess" in output
-    assert "To apply" in output
-    assert snapshot(master) == before
-
-    handler = ["--arxml-handler", "--master", str(master), "--source", str(source)]
-    assert main(handler) == 0
-    assert snapshot(master) == before
-    assert main(handler + ["--apply"]) == 0
-    assert current_tree_check(master).status == "PASS"
-
-
 def test_cli_without_site_packages_keeps_code_check(inputs):
-    master, source = create_case(inputs)
-    code = subprocess.run([sys.executable, "-S", "-m", "compare_tool", "--check-current",
-                           str(master), "--fix-master", str(master), "--fix-source", str(source)],
-                          capture_output=True, text=True)
-    assert code.returncode == 1, code.stderr
-    assert "requires lxml" in code.stdout
-    patcher = subprocess.run([sys.executable, "-S", "-m", "compare_tool", "--arxml-handler",
-                              "--master", str(master), "--source", str(source)],
-                             capture_output=True, text=True)
-    assert patcher.returncode == 2
-    assert "requires lxml" in patcher.stderr
+    master, _source = create_case(inputs)
+    before = snapshot(master)
+    for extra in ([], ["--auto-fix"]):
+        args = ["--check-current", str(master)] + extra
+        assert not viewer_requested(args)
+        code = subprocess.run([sys.executable, "-S", "-m", "compare_tool"] + args,
+                              capture_output=True, text=True)
+        assert code.returncode == 1, code.stderr
+        assert "Auto Fix: blocked" in code.stdout
+        assert "requires lxml" in code.stdout
+    assert snapshot(master) == before
+
+
+@pytest.mark.parametrize("argv", [
+    ["--arxml-handler", "--master", "m", "--source", "s"],
+    ["--check-current", ".", "--fix-auto"],
+    ["--check-current", ".", "--fix-master", "m", "--fix-source", "s"],
+    ["--check-current", ".", "--fix-stage", "x"],
+])
+def test_removed_handler_flags_are_usage_errors(argv):
+    with pytest.raises(SystemExit) as exit_info:
+        main(argv)
+    assert exit_info.value.code == 2
 
 
 @pytest.mark.parametrize("reason", ["ACCESS_MODE_MISMATCH", "INCONSISTENT_ARXML_ACCESS_MODE",
@@ -235,13 +227,14 @@ def test_qt_repair_preview_apply_undo_and_recheck(codegen_layout, tmp_path):
 
 
 @pytest.mark.skipif(not os.environ.get("CODEGEN_TEST_EXE"), reason="requires a built Windows EXE")
-def test_frozen_handler_includes_lxml(inputs):
-    master, source = create_case(inputs)
-    proc = subprocess.run([os.environ["CODEGEN_TEST_EXE"], "--arxml-handler", "--master",
-                           str(master), "--source", str(source), "--apply"],
-                          capture_output=True, text=True, timeout=60)
+def test_frozen_auto_fix_includes_lxml(codegen_layout):
+    layout = codegen_layout()
+    proc = subprocess.run([os.environ["CODEGEN_TEST_EXE"], "--check-current",
+                           str(layout["current"]), "--auto-fix"],
+                          capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert current_tree_check(master).status == "PASS"
+    assert "Auto Fix applied" in proc.stdout
+    assert current_tree_check(layout["current"]).status == "PASS"
 
 
 def test_qt_waits_for_write_and_retains_recovery_on_close(inputs, tmp_path, monkeypatch):

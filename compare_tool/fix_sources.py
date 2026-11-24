@@ -519,7 +519,7 @@ def detect_fix_sources(root, check, exclude=(), *, codegen_root='', stage=True):
             folders.add(Path(definition.source_file).parent.as_posix())
     if len(folders) != 1:
         result.problem = (
-            Message('The failing runnables are defined in several ARXML folders ({}); use the ARXML Handler.',
+            Message('The failing runnables are defined in several ARXML folders ({}); regenerate the code.',
                     ', '.join(sorted(folders))) if folders else
             Message('The failing runnables have no definition in CURRENT ARXML.'))
         return result
