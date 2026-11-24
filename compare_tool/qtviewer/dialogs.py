@@ -46,8 +46,8 @@ Handler. **Help** holds this guide, the release notes and About.
 
 **Modified**, **Added** and **Deleted** need review. **Comment** and
 **Unimportant** contain only comments or generator noise. **Not compared**
-means the file could not be compared. **Regeneration advisories** suggest
-checking related artifacts; they do not decide whether Code Check passes.
+means the file could not be compared. Regeneration advisories (related
+artifacts worth checking) appear in the HTML report and the terminal output.
 
 ## Code Check
 
@@ -144,8 +144,8 @@ mở Xử lý ARXML. **Trợ giúp** chứa hướng dẫn này, ghi chú phát 
 
 **Modified**, **Added** và **Deleted** cần review. **Comment** và
 **Unimportant** chỉ chứa thay đổi comment hoặc generator noise.
-**NOT compared** nghĩa là file chưa so sánh được. **Lưu ý regeneration**
-đề xuất kiểm tra các artifact liên quan và không quyết định verdict của Code Check.
+**NOT compared** nghĩa là file chưa so sánh được. Regeneration advisories (các
+artifact liên quan nên kiểm tra) nằm trong HTML report và output terminal.
 
 ## Code Check
 

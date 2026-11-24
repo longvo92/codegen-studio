@@ -62,11 +62,11 @@ class TestScanErrors(_TreeCase):
                     finally:
                         path.unlink()
 
-    def test_corrupt_one_sided_text_keeps_exit_two_with_exit_zero(self):
+    def test_corrupt_one_sided_text_exits_two(self):
         (self.new / 'bad.txt').write_bytes(b'\xff\xfe\x41')
         report = Path(self.tmp.name) / 'report.html'
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            code = main([str(self.old), str(self.new), '--report', str(report), '--exit-zero'])
+            code = main([str(self.old), str(self.new), '--report', str(report)])
         self.assertEqual(code, 2)
         self.assertIn('bad.txt', report.read_text(encoding='utf-8'))
 
@@ -210,9 +210,9 @@ class TestMainFailSafe(_TreeCase):
         page = report.read_text(encoding='utf-8')
         self.assertIn('COMPARE INCOMPLETE', page)
 
-    def test_exit_zero_does_not_mask_errors(self):
+    def test_compare_error_exits_two(self):
         with mock.patch.object(scanner, 'compare_file', _boom_on('a.c')):
-            rc, _report, _out = self._run('--exit-zero')
+            rc, _report, _out = self._run()
         self.assertEqual(rc, 2)
 
     def test_stale_arxml_report_replaced_with_no_changes_page(self):
@@ -273,10 +273,10 @@ class TestReportNotWritten(_TreeCase):
         self.assertIn('REPORT NOT WRITTEN', stderr)
         self.assertIn('INCOMPLETE', stderr)
 
-    def test_exit_zero_cannot_mask_a_missing_report(self):
+    def test_missing_report_exits_two(self):
         out_buf, err_buf = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            rc = main([str(self.old), str(self.new), '--exit-zero',
+            rc = main([str(self.old), str(self.new),
                        '--report', str(Path(self.tmp.name) / 'nodir' / 'r.html')])
         self.assertEqual(rc, 2)
 

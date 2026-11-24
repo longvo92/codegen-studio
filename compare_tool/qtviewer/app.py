@@ -30,9 +30,8 @@ from .. import config as app_config_module
 from ..diff_engine import RULES
 from ..messages import Message
 from ..main import default_report_name
-from ..report import consistency_advisories, write_report
+from ..report import write_report
 from ..scanner import summarize
-from .advisories import AdvisoryPanel
 from .arxml_handler import ArxmlHandlerPage
 from .codecheck import CodeCheckPage
 from .dialogs import show_about, show_release_notes, show_user_guide
@@ -52,7 +51,7 @@ from .tree import (STATUS, build_nodes, filter_nodes, move_tooltip,
 from .worker import ScanWorker, TaskWorker
 
 REL_ROLE = Qt.UserRole      # a FILE row's relative path (folders: None)
-LAYOUT_VERSION = 1          # QMainWindow.saveState version of a view's docks
+LAYOUT_VERSION = 2          # QMainWindow.saveState version of a view's docks
 VIEW_KEYS = ('compare', 'check')
 STATUS_ROLE = Qt.UserRole + 2
 PATH_ROLE = Qt.UserRole + 1  # relative path of any row, file or folder
@@ -110,7 +109,7 @@ def _resolve_recent_git(entry):
 
 class MainWindow(AppShell):
     def __init__(self, old=None, new=None, exclude=None, arxml_only=None,
-                 theme_name=None, user_rules=None, skip_var_renames=None, *, settings=None,
+                 theme_name=None, user_rules=None, *, settings=None,
                  temporary_root=None, app_config=None):
         super().__init__()
         self._settings_error = ''
@@ -142,8 +141,6 @@ class MainWindow(AppShell):
                 compare['exclude'] = list(exclude)
             if arxml_only is not None:
                 compare['arxml_only'] = arxml_only
-            if skip_var_renames is not None:
-                compare['skip_var_renames'] = skip_var_renames
             if user_rules is not None:
                 compare['custom_rules'] = [
                     {'name': rule.name, 'pattern': rule.regex.pattern,
@@ -156,7 +153,6 @@ class MainWindow(AppShell):
             self.arxml_only = bool(arxml_only)
             self.include = _arxml_include() if self.arxml_only else ()
             self.user_rules = tuple(user_rules or ())
-            self.skip_var_renames = bool(skip_var_renames)
         self._raw_results = {}  # verdicts straight from the scan
         self.results = {}       # ... after the current compare rules
         self.worker = None
@@ -219,16 +215,12 @@ class MainWindow(AppShell):
         self.summary = SummaryPanel(self._text)
         self.summary.fileActivated.connect(self._jump_to_name)
 
-        # cross-artifact / cross-model heads-up, last in the column -- the same
-        # list the report and the CLI print, read from the raw scan.
-        self.advisories = AdvisoryPanel(self._text)
-
         self.diff = DiffPane(self._text)
 
         self._make_actions()
 
         # Compare view centre: the loud banner over the diff. Its side panels
-        # (Files, Quick changes, Regeneration advisories) are docks.
+        # (Files, Quick changes) are docks.
         central = QWidget()
         v = QVBoxLayout(central)
         v.setContentsMargins(0, 0, 0, 0)
@@ -279,7 +271,6 @@ class MainWindow(AppShell):
         self.view_bar.toggleViewAction().setVisible(False)
         self.view_bar.addWidget(self.view_tabs)
         self.addToolBar(Qt.TopToolBarArea, self.view_bar)
-        self._advisory_count = 0
         self._view_index = None
         self._layouts = {i: self.window_state.layouts.get(key)
                          for i, key in enumerate(VIEW_KEYS) if self.window_state.layouts.get(key)}
@@ -301,6 +292,12 @@ class MainWindow(AppShell):
         self._set_state('idle', 'Ready')
         if self._settings_error:
             self._banner_message = 'Settings could not be loaded: ' + self._settings_error
+            self.banner.setText(self._banner_message)
+            self.banner.show()
+        elif isinstance(self._settings, YamlSettings) and self._settings.warnings:
+            # removed legacy keys: the settings still loaded, so this is a
+            # notice, not a failure -- but it is never silent
+            self._banner_message = 'Settings: ' + '; '.join(self._settings.warnings)
             self.banner.setText(self._banner_message)
             self.banner.show()
 
@@ -333,8 +330,6 @@ class MainWindow(AppShell):
         saved = self._layouts.get(index)
         if not (saved and self.restoreState(QByteArray(saved), LAYOUT_VERSION)):
             self._apply_default_layout(index)
-        if not self._advisory_count:
-            self.advisories_dock.hide()
         with QSignalBlocker(self.view_tabs):
             self.view_tabs.setCurrentIndex(index)
         comparing = index == 0
@@ -365,7 +360,6 @@ class MainWindow(AppShell):
                                Qt.BottomDockWidgetArea)
         self.files_dock = dock('filesDock', tree_box, left)
         self.changes_dock = dock('changesDock', self.summary, left)
-        self.advisories_dock = dock('advisoriesDock', self.advisories, left)
         self.setup_dock = dock('checkSetupDock', self.code_check.setup_panel, left)
         self.evidence_dock = dock('evidenceDock', self.code_check.evidence_panel, right)
         self.fix_dock = dock('fixDock', self.code_check.fix_panel, bottom)
@@ -373,24 +367,13 @@ class MainWindow(AppShell):
                              (self.setup_dock, 'Check setup'), (self.evidence_dock, 'Evidence'),
                              (self.fix_dock, 'Suggested fix')):
             self._text.bind(panel.setWindowTitle, title)
-        # the advisories carry their count on the title, readable even when
-        # the dock is tabbed away
-        self._set_advisory_title()
         self.splitDockWidget(self.files_dock, self.changes_dock, Qt.Vertical)
-        self.splitDockWidget(self.changes_dock, self.advisories_dock, Qt.Vertical)
-        self.compare_docks = (self.files_dock, self.changes_dock, self.advisories_dock)
+        self.compare_docks = (self.files_dock, self.changes_dock)
         self.check_docks = (self.setup_dock, self.evidence_dock, self.fix_dock)
         self.docks = self.compare_docks + self.check_docks
         # the arrangement as built -- areas, splits, nothing tabbed or floating.
         # A default layout starts from it, so a reset also undoes moves and tabs.
         self._pristine_layout = bytes(self.saveState(LAYOUT_VERSION))
-
-    def _set_advisory_title(self):
-        tr, n = self._text, self._advisory_count
-        title = tr('Regeneration advisories')
-        if n:
-            title = '{} · {}'.format(title, tr('{} heads-up' if n == 1 else '{} heads-ups', n))
-        self.advisories_dock.setWindowTitle(title)
 
     def _apply_default_layout(self, index):
         self.restoreState(QByteArray(self._pristine_layout), LAYOUT_VERSION)
@@ -400,8 +383,8 @@ class MainWindow(AppShell):
                 panel.setVisible(view == index)
         if index == 0:
             self.resizeDocks([self.files_dock], [380], Qt.Horizontal)
-            self.resizeDocks([self.files_dock, self.changes_dock, self.advisories_dock],
-                             [520, 240, 140], Qt.Vertical)
+            self.resizeDocks([self.files_dock, self.changes_dock],
+                             [560, 300], Qt.Vertical)
         else:
             self.resizeDocks([self.setup_dock, self.evidence_dock], [300, 440], Qt.Horizontal)
             self.resizeDocks([self.fix_dock], [300], Qt.Vertical)
@@ -409,8 +392,6 @@ class MainWindow(AppShell):
     def _reset_layout(self):
         self._layouts.clear()
         self._apply_default_layout(self.views.currentIndex())
-        if not self._advisory_count:
-            self.advisories_dock.hide()
 
     def _remember_layouts(self):
         if self._view_index is not None:
@@ -421,8 +402,6 @@ class MainWindow(AppShell):
         title = APP_NAME + ' — ' + self._text(('Compare', 'Code Check')[self.views.currentIndex()])
         if not self.views.currentIndex() and self._compare_name is not None:
             title += ' — ' + self._compare_name
-            if self.skip_var_renames:
-                title += self._text(' — QUICK CHECK: variable renames skipped')
         self.setWindowTitle(title)
 
     # tool-state chip on the status bar: a coloured dot plus a word, so the
@@ -455,7 +434,6 @@ class MainWindow(AppShell):
         self.arxml_only = compare['arxml_only']
         self.include = _arxml_include() if self.arxml_only else ()
         self.user_rules = app_config_module.compile_rules(self._config)
-        self.skip_var_renames = compare['skip_var_renames']
 
     def _show_settings(self, page=None, *_checked):
         dialog = SettingsDialog(self, self._prefs._replace(theme=self._theme), self._text,
@@ -526,9 +504,7 @@ class MainWindow(AppShell):
             self._set_state(*self._state)
             self.banner.setText(self._text(self._banner_message))
             self._update_counts()
-            self._set_advisory_title()
             self.summary.retranslate()
-            self.advisories.retranslate()
             self.code_check.retranslate()
             self.arxml_handler.retranslate()
             self.diff.retranslate()
@@ -578,7 +554,6 @@ class MainWindow(AppShell):
         self._set_state(*self._state)
         self._apply_icons()
         self.summary.apply_theme()
-        self.advisories.apply_theme()
         self.code_check.apply_theme()
         self.diff.apply_theme()
         it = QTreeWidgetItemIterator(self.tree)
@@ -951,7 +926,6 @@ class MainWindow(AppShell):
             self.results = {}
             self.tree.clear()
             self.summary.set_results({})
-            self._show_advisories(())
             self.diff.clear()
             self.counts_label.clear()
             self.act_export.setEnabled(False)
@@ -1221,7 +1195,6 @@ class MainWindow(AppShell):
         self._banner_message = ''
         self.tree.clear()
         self.summary.set_results({})
-        self._show_advisories(())
         self.diff.clear()
         self._raw_results = {}
         self.results = {}
@@ -1238,7 +1211,7 @@ class MainWindow(AppShell):
         # the scan itself is rule-free; the rules are applied to its results,
         # so flipping a category never costs a second walk of the disk
         self.worker = ScanWorker(self.old, self.new, self.exclude, self.include,
-                                 self.user_rules, self.skip_var_renames)
+                                 self.user_rules)
         self.worker.progressed.connect(self._on_progress)
         self.worker.done.connect(self._on_done)
         self.worker.failed.connect(self._on_fail)
@@ -1282,9 +1255,6 @@ class MainWindow(AppShell):
         # the rollup reports the scan itself, never the folded view: a hidden
         # category must not make the model look untouched
         self.summary.set_results(results)
-        # same rule for the advisories: read from the raw scan, so a collapsed
-        # category can never hide a desync heads-up
-        self._show_advisories(consistency_advisories(results))
         self.progress.setRange(0, 1)
         self.progress.setValue(1)
         self.progress.setVisible(False)
@@ -1337,19 +1307,6 @@ class MainWindow(AppShell):
                 ('ignorable-only', 'Unimportant'), ('added', 'Added'),
                 ('deleted', 'Deleted'), ('identical', 'Identical'),
                 ('error', 'Error' if counts['error'] == 1 else 'Errors'))))
-
-    def _show_advisories(self, advisories):
-        """Fill the advisories dock and bring it up only when it has something
-        to say. A clean compare spends no room on it, and a reviewer who closed
-        it while it had advisories keeps it closed for the rest of that scan."""
-        self.advisories.set_advisories(advisories)
-        had = self._advisory_count
-        self._advisory_count = n = len(advisories)
-        self._set_advisory_title()
-        if not n:
-            self.advisories_dock.hide()
-        elif not had and self.views.currentIndex() == 0:
-            self.advisories_dock.show()
 
     def _on_fail(self, msg):
         self.progress.setVisible(False)
@@ -1660,15 +1617,6 @@ QToolBar QToolButton:pressed {{ background:{chrome-pressed}; }}
 QToolBar QToolButton:checked {{ background:{chrome-checked-bg};
                 color:{chrome-checked-fg}; }}
 QToolBar QToolButton:checked:hover {{ background:{chrome-checked-hover}; }}
-/* consistency heads-up at the bottom of the left column: a band of its own,
-   set off from the quick-changes rollup above it by a top border */
-QFrame#advisorypanel {{ background:{chrome-bar-bg}; }}
-/* the scroll area AND its viewport: the viewport is a child widget that fills
-   itself with the Base colour, which paints a lighter block under the header
-   instead of letting the band show through */
-QFrame#advisorypanel QScrollArea,
-QFrame#advisorypanel QScrollArea > QWidget > QWidget {{ background:transparent; }}
-QLabel#advisoryhead {{ font-size:12px; }}
 QTreeWidget {{ border:1px solid {border}; border-radius:6px; }}
 QTreeWidget::item {{ padding:2px 0; }}
 QTreeWidget::item:selected {{ background:{tree-selected}; }}
@@ -1751,7 +1699,7 @@ def _taskbar_identity():
 
 
 def run_viewer(old=None, new=None, exclude=None, arxml_only=None,
-               theme_name=None, user_rules=None, skip_var_renames=None, *, temporary_root=None,
+               theme_name=None, user_rules=None, *, temporary_root=None,
                app_config=None):
     app = QApplication.instance()
     owns = app is None
@@ -1760,7 +1708,7 @@ def run_viewer(old=None, new=None, exclude=None, arxml_only=None,
         app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     win = MainWindow(old, new, exclude, arxml_only, theme_name, user_rules,
-                     skip_var_renames, temporary_root=temporary_root, app_config=app_config)
+                     temporary_root=temporary_root, app_config=app_config)
     app.setWindowIcon(app_icon())
     win.show()
     return app.exec() if owns else 0

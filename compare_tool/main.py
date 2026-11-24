@@ -63,7 +63,7 @@ def default_report_name(arxml_only):
 def run_compare(old_root, new_root, out, arxml_only=False, exclude=(),
                 progress=None, theme_name=theme.DEFAULT,
                 old_label=None, new_label=None, max_diff_lines=0, user_rules=(),
-                skip_var_renames=False, diagnostics=None):
+                diagnostics=None):
     """Scan two trees and optionally write the HTML report.
 
     ``out=None`` returns the raw scan without touching any report file.
@@ -87,8 +87,7 @@ def run_compare(old_root, new_root, out, arxml_only=False, exclude=(),
     include = tuple('*' + ext for ext, rs in RULES.items()
                     if rs in ('arxml', 'a2l')) if arxml_only else ()
     results = scan(old_root, new_root, progress=progress, exclude=exclude,
-                   include=include, user_rules=user_rules,
-                   skip_var_renames=skip_var_renames)
+                   include=include, user_rules=user_rules)
     counts = summarize(results)
     if out is None:
         return results, counts
@@ -232,14 +231,6 @@ def summary_lines(results, counts, terminal=False, current_check=None):
     lines.append('Summary: {real-change} modified, {comment-only} comment-only, '
                  '{ignorable-only} unimportant, {added} added, {deleted} deleted, '
                  '{identical} identical, {error} error(s)'.format(**counts))
-    n_assumed = sum(1 for r in results.values()
-                    if any(h['kind'] == 'assumed-rename' for h in r['hunks']))
-    if n_assumed:
-        lines.append('!! QUICK CHECK (--skip-var-renames): variable renames were '
-                     'SKIPPED in {} file(s) without proof that they are noise. A '
-                     'rewiring has the same shape, so a real change can be '
-                     'missing from the counts above -- re-run without the flag '
-                     'before signing anything off.'.format(n_assumed))
     if counts['error']:
         lines.append('!! COMPARE INCOMPLETE: {} path(s) could NOT be compared -- '
                      'treat them as potentially changed:'.format(counts['error']))
@@ -331,13 +322,13 @@ def summary_lines(results, counts, terminal=False, current_check=None):
 
 
 _HUNK_KIND_ORDER = (
-    'real', 'moved', 'comment', 'rename', 'assumed-rename', 'reorder',
+    'real', 'moved', 'comment', 'rename', 'reorder',
     'uuid', 'timestamp', 'sw-version', 'description', 'whitespace', 'mixed',
 )
 
 
 def diagnostic_lines(results, arxml_only=False, exclude=(), user_rules=(),
-                     skip_var_renames=False, source_kinds=('folder', 'folder')):
+                     source_kinds=('folder', 'folder')):
     """Technical terminal trace included by ``--no-report``.
 
     The trace explains the effective compare settings, aggregate hunk
@@ -371,8 +362,6 @@ def diagnostic_lines(results, arxml_only=False, exclude=(), user_rules=(),
         '  Excludes: {}'.format(', '.join(exclude) if exclude else 'none'),
         '  Custom noise rules: {}'.format(
             ', '.join(rule_names) if rule_names else 'none'),
-        '  Unsafe rename quick check: {}'.format(
-            'enabled' if skip_var_renames else 'disabled'),
         '  Paths: {} scanned; {} with differences; {} not compared; '
         '{} binary change(s)'.format(
             len(results), differences, errors, binary_changes),
@@ -501,7 +490,7 @@ def _parser():
     settings.add_argument('--config', metavar='SETTINGS.yaml', help='load portable application settings')
     settings.add_argument('--export-config', metavar='OUT.yaml', help='write resolved settings and exit')
     settings.add_argument('--clear-exclude', action='store_true', help='clear configured file exclusions')
-    for name in ('arxml-only', 'skip-var-renames', 'check-consistency', 'exit-zero'):
+    for name in ('arxml-only', 'check-consistency'):
         settings.add_argument('--no-' + name, dest=name.replace('-', '_'), action='store_false', default=None,
                         help='disable configured ' + name)
     compare.add_argument('--exclude', metavar='PATTERN', action='append',
@@ -520,21 +509,6 @@ def _parser():
                          'applied and the file gets a note. A rule still hides '
                          'whatever it matches, so keep patterns narrow. Applies '
                          'to both the report and the viewer')
-    compare.add_argument('--skip-var-renames', action='store_true',
-                    help='QUICK CHECK, UNSAFE: fold away any C/C++ hunk that is '
-                         'only bindings differing by variable names -- an '
-                         'assignment or a declaration that names one object and '
-                         'at most copies one into it (a = b, rtY.Out = rtU.In, '
-                         'real_T x, boolean_T a = FALSE) -- WITHOUT proving '
-                         'the swap is noise. Built for one job -- sweeping a '
-                         'regenerate for what is NOT a rename -- and it pays '
-                         'for that with false negatives: a rewiring '
-                         '(a = speed becoming a = torque) has exactly the same '
-                         'shape and is folded too. Changed literals, ALL_CAPS '
-                         'macro/enum constants and variable swaps still count '
-                         'as real. Everything folded is labelled Assumed rename '
-                         'and the report and the terminal both carry a warning; '
-                         'do not approve a delivery on a run that used this')
     check.add_argument('--check-consistency', action='store_true',
                     help='enable the CLI-only CURRENT-tree RTE/ARXML '
                          'consistency check; disabled by default and not '
@@ -584,12 +558,7 @@ def _parser():
                          'the mailed report. A capped file keeps its verdict, '
                          'its counts and the exit code -- the cut is loud in the '
                          'report and points at the viewer for the full diff')
-    compare.add_argument('--exit-zero', action='store_true',
-                    help='always exit 0 even when real changes exist '
-                         '(report-only mode for CI pipelines); current-tree '
-                         'consistency failures still exit 1 and compare or '
-                         'consistency scan errors still exit 2')
-    ap.set_defaults(arxml_only=None, skip_var_renames=None, check_consistency=None, exit_zero=None)
+    ap.set_defaults(arxml_only=None, check_consistency=None)
     return ap
 
 
@@ -692,17 +661,20 @@ def main(argv=None):
         args.exclude = []
     from . import config as app_config
     try:
-        settings = app_config.load(args.config) if args.config else None
+        config_warnings = []
+        settings = app_config.load(args.config, config_warnings) if args.config else None
+        for warning in config_warnings:
+            print('warning: {}: {}'.format(args.config, warning), file=sys.stderr)
         if settings is not None or args.export_config:
             settings = settings or app_config.defaults()
             compare = settings['compare']
             explicit = set(arg.split('=', 1)[0] for arg in argv if arg.startswith('--'))
             viewer_mode = _wants_viewer(args)
             current_mode = bool(args.check_current)
-            for key in ('arxml_only', 'skip_var_renames', 'check_consistency', 'exit_zero'):
+            for key in ('arxml_only', 'check_consistency'):
                 if getattr(args, key) is not None:
                     compare[key] = getattr(args, key)
-                elif not current_mode and not (viewer_mode and key in ('check_consistency', 'exit_zero')):
+                elif not current_mode and not (viewer_mode and key == 'check_consistency'):
                     setattr(args, key, compare[key])
             scope = settings['code_check'] if current_mode else compare
             if args.exclude is None:
@@ -760,7 +732,6 @@ def main(argv=None):
         if args.exclude is None:
             args.exclude = []
         args.arxml_only = bool(args.arxml_only)
-        args.skip_var_renames = bool(args.skip_var_renames)
         print('{} {}'.format(APP_NAME, __version__))
     # boxed so _resolve_source can create the extraction dir lazily; removed in
     # the finally whichever way this run exits
@@ -802,7 +773,6 @@ def _run_current(ap, args, zip_temp):
         '--qt/--viewer': args.qt, '--report': args.report,
         '--arxml-only': args.arxml_only, '--baseline-name': args.baseline_name,
         '--rules': args.rules,
-        '--skip-var-renames': args.skip_var_renames,
         '--max-diff-lines': args.max_diff_lines,
         '--baseline-rev/--current-rev': args.baseline_rev or args.current_rev,
     }
@@ -902,7 +872,7 @@ def _run_current(ap, args, zip_temp):
 
 def _run_settings(args, user_rules):
     """Effective options recorded in machine outputs, so a delivery record
-    shows what was excluded, which custom rules ran and which unsafe options
+    shows what was excluded, which custom rules ran and which options
     were on -- not only the verdicts they produced."""
     return {
         'arxml_only': bool(args.arxml_only),
@@ -911,11 +881,9 @@ def _run_settings(args, user_rules):
                           'replacement': r.replacement,
                           'extensions': sorted(r.exts) if r.exts is not None else None}
                          for r in user_rules],
-        'skip_var_renames': bool(args.skip_var_renames),
         'check_consistency': bool(args.check_consistency or args.check_current),
         'consistency_config': args.consistency_config,
         'ignore_access_port_regex': args.ignore_access_port_regex,
-        'exit_zero': bool(args.exit_zero),
         'config': args.config,
         'baseline_rev': getattr(args, 'baseline_rev', None),
         'current_rev': getattr(args, 'current_rev', None),
@@ -964,7 +932,6 @@ def _run(ap, args, zip_temp):
             return run_viewer(old_dir, new_dir, exclude=args.exclude,
                               arxml_only=args.arxml_only, theme_name=args.theme,
                               user_rules=user_rules if args.rules else None,
-                              skip_var_renames=args.skip_var_renames,
                               temporary_root=zip_temp[0], app_config=args._app_config)
         except ImportError as e:
             # a stdlib-only install (the .pyz, a locked-down box) has no Qt.
@@ -1000,9 +967,6 @@ def _run(ap, args, zip_temp):
         if not p.is_dir():
             ap.error('{} is not a directory: {}'.format(name, p))
 
-    if args.skip_var_renames and args.arxml_only:
-        print('note: --skip-var-renames has no effect with --arxml-only (it '
-              'only ever folds C/C++ bindings)', file=sys.stderr)
     out = Path(args.report) if args.report is not None else None
     if args.no_report:
         print('BASELINE: {}'.format(args.baseline_name or (old_zip if args.baseline_rev else None)
@@ -1034,7 +998,6 @@ def _run(ap, args, zip_temp):
                                       new_label=args.current_name or new_zip,
                                       max_diff_lines=args.max_diff_lines,
                                       user_rules=user_rules,
-                                      skip_var_renames=args.skip_var_renames,
                                       diagnostics=render_errors)
     except ReportWriteError as e:
         # what WAS scanned still goes to the terminal -- the compare itself may
@@ -1048,7 +1011,7 @@ def _run(ap, args, zip_temp):
               file=sys.stderr)
         # exit 2, never 1: 1 is the gate's "real changes found", a perfectly
         # normal outcome, and a run that produced no report must not be
-        # indistinguishable from it (--exit-zero cannot mask this either)
+        # indistinguishable from it
         return 2
     for line in summary_lines(results, counts, terminal=args.no_report,
                               current_check=current_check):
@@ -1057,7 +1020,6 @@ def _run(ap, args, zip_temp):
         for line in diagnostic_lines(
                 results, arxml_only=args.arxml_only, exclude=args.exclude,
                 user_rules=user_rules,
-                skip_var_renames=args.skip_var_renames,
                 source_kinds=tuple(kinds)):
             print(line)
 
@@ -1072,7 +1034,7 @@ def _run(ap, args, zip_temp):
     elif out is not None:
         print('Report written: {}'.format(out.resolve()))
 
-    code = 2 if render_errors else _exit_code(counts, args.exit_zero, current_check)
+    code = 2 if render_errors else _exit_code(counts, current_check)
     for error in render_errors:
         print('!! REPORT INCOMPLETE -- ' + error, file=sys.stderr)
     # the machine outputs carry the SAME exit code the process returns, so a
@@ -1093,20 +1055,15 @@ def _run(ap, args, zip_temp):
     return code
 
 
-def _exit_code(counts, exit_zero, current_check=None):
-    """The process exit code for a completed scan.
-
-    An incomplete compare or consistency scan returns 2. A current-tree
-    consistency finding configured as ``fail`` returns 1. Neither condition
-    can be masked by ``--exit-zero``, which suppresses only file differences.
-    """
+def _exit_code(counts, current_check=None):
+    """The process exit code for a completed scan: ``2`` for an incomplete
+    compare or consistency scan, ``1`` for real changes or a current-tree
+    consistency finding configured as ``fail``, ``0`` otherwise."""
     if counts['error']:
         return 2
     if current_check is not None:
         if current_check.exit_code:
             return current_check.exit_code
-    if exit_zero:
-        return 0
     return 1 if counts['real-change'] or counts['added'] or counts['deleted'] else 0
 
 

@@ -288,14 +288,14 @@ class TestNoReport(unittest.TestCase):
         self.assertNotIn('Folder tree:', output)
         self.assertIn('Diagnostics:', output)
 
-    def test_report_consistency_warnings_remain_visible_with_exit_zero(self):
+    def test_report_consistency_warnings_remain_visible_in_terminal(self):
         from compare_tool.report import consistency_advisories
         from compare_tool.scanner import scan
         fixture = Path(__file__).parent / 'fixtures' / 'demo'
         self.old, self.new = fixture / 'old', fixture / 'new'
         advisories = consistency_advisories(scan(self.old, self.new))
-        code, output, _ = self._run('--exit-zero')
-        self.assertEqual(code, 0)
+        code, output, _ = self._run()
+        self.assertEqual(code, 1)
         self.assertTrue(any('generated C did not' in msg for _, msg in advisories))
         self.assertTrue(any('review dependencies and generation records' in msg for _, msg in advisories))
         for model, message in advisories:
@@ -327,15 +327,12 @@ class TestNoReport(unittest.TestCase):
         self.assertIn('Consistency check:', output)
         self.assertIn('[FAIL] ACCESS_MODE_MISMATCH Step.c:3', output)
         self.assertIn('FAIL findings set exit code 1', output)
-        self.assertEqual(
-            self._run('--check-consistency', '--exit-zero')[0], 1)
 
     def test_consistency_scan_error_sets_exit_two(self):
         for side in (self.old, self.new):
             self._file(side, 'Step.c', 'void Step(void)\n{\n}\n')
             self._file(side, 'Step.arxml', '<AUTOSAR>')
-        code, output, errors = self._run(
-            '--check-consistency', '--exit-zero')
+        code, output, errors = self._run('--check-consistency')
         self.assertEqual(code, 2)
         self.assertEqual(errors, '')
         self.assertIn('[FAIL] CONSISTENCY_SCAN_ERROR Step.arxml', output)
@@ -371,12 +368,20 @@ class TestNoReport(unittest.TestCase):
         self.assertIn('Excludes: skip.a2l', output)
         self.assertNotIn('report written', output)
 
-    def test_exit_zero_only_suppresses_real_changes(self):
+    def test_exit_codes_are_clean_real_change_and_incomplete(self):
+        self.assertEqual(self._run()[0], 0)
         self._file(self.new, 'added.txt', 'new')
         self.assertEqual(self._run()[0], 1)
-        self.assertEqual(self._run('--exit-zero')[0], 0)
         (self.new / 'bad.txt').write_bytes(b'\xff\xfe\x41')
-        self.assertEqual(self._run('--exit-zero')[0], 2)
+        self.assertEqual(self._run()[0], 2)
+
+    def test_removed_flags_are_usage_errors(self):
+        for flag in ('--exit-zero', '--skip-var-renames', '--no-exit-zero',
+                     '--no-skip-var-renames'):
+            with self.subTest(flag=flag):
+                with self.assertRaises(SystemExit) as raised:
+                    quiet(main, ['old', 'new', '--no-report', flag])
+                self.assertEqual(raised.exception.code, 2)
 
     def test_empty_scan_is_explicit(self):
         code, output, _ = self._run()
@@ -410,13 +415,13 @@ class TestNoReport(unittest.TestCase):
         self.assertNotIn('hunk 1:', output)
         self.assertNotIn('int value =', output)
 
-    def test_rules_and_quick_check_are_still_applied(self):
+    def test_rules_are_applied_and_variable_swaps_stay_real(self):
+        # the removed rename quick check used to fold this hunk
         self._file(self.old, 'model.cpp', 'out = input_a;\n')
         self._file(self.new, 'model.cpp', 'out = input_b;\n')
-        code, output, _ = self._run('--skip-var-renames')
-        self.assertEqual(code, 0)
-        self.assertIn('QUICK CHECK', output)
-        self.assertIn('model.cpp [ignorable-only]', output)
+        code, output, _ = self._run()
+        self.assertEqual(code, 1)
+        self.assertIn('model.cpp [real-change]', output)
         self._file(self.old, 'stamp.txt', 'Build 100\n')
         self._file(self.new, 'stamp.txt', 'Build 101\n')
         rules = self.root / 'rules.json'
@@ -493,12 +498,12 @@ class TestDiagnosticLines(unittest.TestCase):
         }
         text = '\n'.join(diagnostic_lines(
             results, arxml_only=True, exclude=('generated/*',),
-            user_rules=(Rule(),), skip_var_renames=True,
+            user_rules=(Rule(),),
             source_kinds=('zip', 'folder')))
         self.assertIn('Sources: BASELINE zip; CURRENT folder', text)
         self.assertIn('Scope: ARXML/XML/A2L only', text)
         self.assertIn('Custom noise rules: build-stamp', text)
-        self.assertIn('Unsafe rename quick check: enabled', text)
+        self.assertNotIn('quick check', text)
         self.assertIn('Paths: 4 scanned; 2 with differences; 1 not compared', text)
         self.assertIn('Hunk classification: 2 total', text)
         self.assertIn('moved: 1', text)
@@ -637,17 +642,18 @@ class TestComparisonMachineOutputSettings(unittest.TestCase):
     def test_compare_json_has_kind_and_settings(self):
         code, _, _ = _run_cli(str(DEMO_NEW), str(DEMO_NEW), '--no-report',
                               '--json', str(self.json), '--exclude', '*.a2l',
-                              '--arxml-only', '--exit-zero')
+                              '--arxml-only')
         doc = json.loads(self.json.read_text(encoding='utf-8'))
         self.assertEqual(doc['kind'], 'compare')
         self.assertEqual(doc['exit_code'], code)
         settings = doc['settings']
-        for key in ('arxml_only', 'exclude', 'custom_rules', 'skip_var_renames',
+        for key in ('arxml_only', 'exclude', 'custom_rules',
                     'check_consistency', 'consistency_config',
-                    'ignore_access_port_regex', 'exit_zero', 'config'):
+                    'ignore_access_port_regex', 'config'):
             self.assertIn(key, settings)
+        for key in ('skip_var_renames', 'exit_zero'):
+            self.assertNotIn(key, settings)
         self.assertTrue(settings['arxml_only'])
-        self.assertTrue(settings['exit_zero'])
         self.assertEqual(settings['exclude'], ['*.a2l'])
         self.assertEqual(settings['custom_rules'], [])
         self.assertFalse(settings['check_consistency'])

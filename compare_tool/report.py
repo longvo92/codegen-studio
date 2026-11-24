@@ -828,8 +828,7 @@ def _content_table(lines, cls, language=None):
 # Anything not listed here still shows, with its first letter raised: a kind
 # added to a rules module may look plain, it may never go missing.
 _KIND_LABEL = {'uuid': 'UUID', 'sw-version': 'SW version',
-               'line-endings': 'Line endings',
-               'assumed-rename': 'Assumed rename'}
+               'line-endings': 'Line endings'}
 
 
 def _kind_label(kind):
@@ -987,22 +986,6 @@ def _error_banner(results):
             'INCOMPLETE &mdash; {} path(s) could NOT be compared</div>{}'
             '<div>Treat every path above as potentially changed; this report '
             'does not cover them.</div></div>'.format(len(errs), ''.join(lines)))
-
-
-def _quick_check_note(results):
-    """One line recording that this run ran with ``--skip-var-renames``.
-
-    Sits between the folder tree and the detailed changes: the mode is the
-    reader's own choice, not a failure, so it reads as a caption rather than a
-    banner -- but it is never absent, and it is the last thing read before the
-    diffs, because what it folded is not provably noise and never appears in
-    them. Empty string when the mode folded nothing."""
-    n = sum(1 for r in results.values()
-            if any(h['kind'] == 'assumed-rename' for h in r.get('hunks', [])))
-    if not n:
-        return ''
-    return ('<div class="qcnote">&#9888; Variable renames ignored in {} file(s) '
-            '(<code>--skip-var-renames</code>).</div>'.format(n))
 
 
 def _file_section(rel, results, old_root, new_root, anchors, max_rows=0):
@@ -1316,7 +1299,6 @@ def build_report(results, old_root, new_root, old_label=None,
         parts.append('<p>No real changes. All differences are ignorable '
                      '(comments / renames / UUIDs / timestamps / whitespace).</p>')
 
-    parts.append(_quick_check_note(results))
     if detail_files:
         parts.append('<h2>Detailed changes</h2>')
         parts.append('<div class="legend">'

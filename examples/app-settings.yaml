@@ -10,10 +10,8 @@ display:
 compare:
   exclude: []
   arxml_only: false
-  skip_var_renames: false
   custom_rules: []
   check_consistency: false
-  exit_zero: false
 code_check:
   exclude: []
   ignore_regex: ''

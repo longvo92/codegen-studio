@@ -85,13 +85,12 @@ Both passes use `linediff.hunks`, with patience anchors and exact gap matching:
 1. **Truth:** compare normalized shadows while preserving literals and significant Python/YAML indentation. Remaining differences are real.
 2. **Display:** diff raw lines. In C files with real changes, preserve line pairs matched by the shadow and diff raw text within the gaps. Classify raw differences on matched pairs independently of nearby code changes. Non-real hunks receive a single-rule kind, or `mixed` when several rules are needed.
 
-Hunk kinds include `real`, `moved`, `comment`, `rename`, `assumed-rename`, `uuid`, `timestamp`, `sw-version`, `description`, `whitespace` and `mixed`.
+Hunk kinds include `real`, `moved`, `comment`, `rename`, `uuid`, `timestamp`, `sw-version`, `description`, `whitespace` and `mixed`.
 
 Generated renames require a verified one-to-one mapping; function callees need matching generated checksum roots. Reorders remain real changes: textual scalar dependencies cannot prove the absence of volatile effects, pointer aliases or macro aliases. Moved-block labels remain available.
 
 User rules from `userrules.py` are guarded: a pattern matching the empty string is skipped, and per file a rule that changes the line count or rewrites more than half of the non-whitespace characters (files with at least 3 non-blank lines) is not applied and leaves a note. A guarded file stays a real change.
 
-`--skip-var-renames` deliberately relaxes rename proof. Its hunks use `assumed-rename`; every output surface must disclose the option.
 
 ## Consistency
 
@@ -101,7 +100,7 @@ User rules from `userrules.py` are guarded: a pattern matching the empty string 
 
 CURRENT policy also checks configured NVM/DEM interface packages through runnable server-call-point and required-port references, plus forbidden direct function calls in C bodies. All nine finding rules share `rules` severities in YAML/JSON. Scan and input errors stay fatal. Package policy checks interface package placement. `CurrentTreeCheck` supplies both CLI and Code Check with separate records for coverage limits, regex exclusions, skipped findings, scoped exceptions and unchecked items. Verdicts and exit codes use the findings and existing coverage rules.
 
-`qtviewer/codecheck.py` owns Code Check inputs, result filtering, evidence/source inspection and policy coverage. `CodeCheckWorker` in `qtviewer/worker.py` loads the same config and calls `current_tree_check` on a background thread. ZIP extraction stays alive for source inspection and is cleaned after the worker finishes. Compare and Code Check retain independent state; switching views does not rescan or change results. `MainWindow` has one workspace: a `QStackedWidget` (Compare page: banner and `DiffPane`; Code Check page: verdict, findings, coverage) switched by `view_tabs` and **View**, with six `QDockWidget` panels (`files_dock`, `changes_dock`, `advisories_dock`; `setup_dock`, `evidence_dock`, `fix_dock` over `CodeCheckPage.panels()`). Each view saves its own `saveState(LAYOUT_VERSION)`, restored on switch and kept in `window-state.json` `layouts`; an ARXML write disables the compare page, its docks and the Code Check parts (`set_parts_enabled`). Closing waits for active workers before cleaning their sources. Source inspection reuses Compare's `DiffEditor`, `CodeHighlighter` and syntax/theme roles; full-file highlighting preserves multiline lexical state and the gutter marks the finding line.
+`qtviewer/codecheck.py` owns Code Check inputs, result filtering, evidence/source inspection and policy coverage. `CodeCheckWorker` in `qtviewer/worker.py` loads the same config and calls `current_tree_check` on a background thread. ZIP extraction stays alive for source inspection and is cleaned after the worker finishes. Compare and Code Check retain independent state; switching views does not rescan or change results. `MainWindow` has one workspace: a `QStackedWidget` (Compare page: banner and `DiffPane`; Code Check page: verdict, findings, coverage) switched by `view_tabs` and **View**, with five `QDockWidget` panels (`files_dock`, `changes_dock`; `setup_dock`, `evidence_dock`, `fix_dock` over `CodeCheckPage.panels()`). Each view saves its own `saveState(LAYOUT_VERSION)`, restored on switch and kept in `window-state.json` `layouts`; an ARXML write disables the compare page, its docks and the Code Check parts (`set_parts_enabled`). Closing waits for active workers before cleaning their sources. Source inspection reuses Compare's `DiffEditor`, `CodeHighlighter` and syntax/theme roles; full-file highlighting preserves multiline lexical state and the gutter marks the finding line.
 
 `--check-current` bypasses diff/HTML and checks one source. `CurrentTreeCheck` owns consistency status/exit codes; `main._exit_code` combines them with comparison results:
 
@@ -112,7 +111,7 @@ CURRENT policy also checks configured NVM/DEM interface packages through runnabl
 | Input/scan/parse/output error or missing required input | 2 |
 | Unchecked coverage | Reports `INCOMPLETE` without changing the exit code |
 
-`--exit-zero` suppresses file-difference failures only. Checks preserve full runnable/SWC identity, SYMBOL/prefix and access references; orphan matching is per runnable. YAML supports the existing settings; JSON adds scoped mappings/exceptions. See [User Guide](usage.md#consistency-check) for policy and coverage boundaries.
+Checks preserve full runnable/SWC identity, SYMBOL/prefix and access references; orphan matching is per runnable. YAML supports the existing settings; JSON adds scoped mappings/exceptions. See [User Guide](usage.md#consistency-check) for policy and coverage boundaries.
 
 The shared `c_source.py` lexical view handles C line splicing before comments/literals and maps findings back to physical source lines. Direct-call inspection excludes declarations and recognizes parenthesized function names. Scanner file contents and move counters are reused within a run; interface/SWC summaries share parsed XML trees.
 

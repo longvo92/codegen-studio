@@ -97,6 +97,18 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(override._theme, theme.LIGHT)
         self.assertEqual(load_preferences(self.store).theme, theme.DARK)
 
+    def test_legacy_settings_keys_load_and_show_a_banner(self):
+        path = Path(self.tmp.name) / 'legacy.yaml'
+        path.write_text('schema_version: 1\ncompare:\n  exit_zero: true\n'
+                        '  exclude: [kept.c]\n', encoding='utf-8')
+        store = YamlSettings(path)
+        self.assertEqual(store.config['compare']['exclude'], ['kept.c'])
+        self.assertEqual(len(store.warnings), 1)
+        win = MainWindow(settings=store)
+        self.addCleanup(win.close)
+        self.assertFalse(win.banner.isHidden())
+        self.assertIn('compare.exit_zero is ignored', win.banner.text())
+
     def test_invalid_settings_fall_back_to_defaults(self):
         for key in Preferences._fields:
             self.store.setValue(key, 'unrecognized')
@@ -176,7 +188,7 @@ class TestSettings(unittest.TestCase):
         rule_file = Path(self.tmp.name) / 'rules.json'
         rule_file.write_text('{"rules": [{"name": "stamp", "pattern": "STAMP_[0-9]+"}]}', encoding='utf-8')
         with mock.patch('compare_tool.qtviewer.run_viewer', return_value=0) as launch:
-            self.assertEqual(main(['--qt', '--exclude', '*.c', '--skip-var-renames',
+            self.assertEqual(main(['--qt', '--exclude', '*.c',
                                    '--rules', str(rule_file)]), 0)
         win = MainWindow(*launch.call_args.args, **launch.call_args.kwargs, settings=YamlSettings(path))
         self.addCleanup(win.close)
@@ -196,7 +208,6 @@ class TestSettings(unittest.TestCase):
         win.act_export.setEnabled(True)
         self.edit_dialog(win, QDialogButtonBox.Save)
         self.assertEqual(win.exclude, ('*.c',))
-        self.assertTrue(win.skip_var_renames)
         self.assertEqual([rule.name for rule in win.user_rules], ['stamp'])
         self.assertEqual(app_config.load(path)['compare']['exclude'], ['*.c'])
         self.assertFalse(win.show_comment.isChecked())
@@ -219,14 +230,13 @@ class TestSettings(unittest.TestCase):
         from compare_tool.main import main
         path = Path(self.tmp.name) / 'settings.yaml'
         value = app_config.defaults()
-        value['compare'].update(arxml_only=True, skip_var_renames=True, exclude=['*.c'])
+        value['compare'].update(arxml_only=True, exclude=['*.c'])
         app_config.save(path, value)
         with mock.patch('compare_tool.qtviewer.run_viewer', return_value=0) as launch:
-            self.assertEqual(main(['--qt', '--no-arxml-only', '--no-skip-var-renames', '--clear-exclude']), 0)
+            self.assertEqual(main(['--qt', '--no-arxml-only', '--clear-exclude']), 0)
         win = MainWindow(*launch.call_args.args, **launch.call_args.kwargs, settings=YamlSettings(path))
         self.addCleanup(win.close)
         self.assertFalse(win.arxml_only)
-        self.assertFalse(win.skip_var_renames)
         self.assertEqual(win.exclude, ())
         self.assertEqual(app_config.load(path), value)
 

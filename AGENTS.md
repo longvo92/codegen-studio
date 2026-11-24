@@ -19,7 +19,7 @@ Compare AUTOSAR MATLAB/Simulink generated-code folders or ZIPs, check RTE/ARXML 
 - Treat every unproven difference as a real change. Never turn scan, read, parse or comparison failures into empty, identical or clean results; fail explicitly.
 - Verdicts are `identical`, `comment-only`, `ignorable-only`, `real-change`, `added`, `deleted` and `error`. Noise filtering hides only proven generator noise and never alters verdicts, counts or raw report data (the raw-result invariant); every noise rule is tested against nearby real changes.
 - CLI, viewer, HTML and other reports interpret results the same way (shared comparison and view-model decisions).
-- Exit codes: `0` clean, `1` real changes or configured consistency failures, `2` incomplete or error. `--exit-zero` never suppresses errors.
+- Exit codes: `0` clean, `1` real changes or configured consistency failures, `2` incomplete or error, in every mode; nothing suppresses them.
 - The comparison core runs without a GUI; viewer dependencies stay optional and lazily loaded. HTML reports are self-contained and work offline.
 - Never overwrite a published version or artifact; `compare_tool.__version__` and `CHANGELOG.md` move together on an authorized release.
 

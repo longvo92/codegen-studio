@@ -40,7 +40,6 @@ Có đủ hai path thì chạy CLI comparison; thiếu path thì mở viewer. D�
 | `--current-name NAME` | Đặt label hiển thị CURRENT; cùng cách hoạt động với `--baseline-name`. |
 | `--theme dark\|light` | Ghi đè theme khi mở. Viewer dùng theme đã lưu hoặc Light ở lần mở đầu. HTML xuất từ CLI mặc định dùng Dark. |
 | `--max-diff-lines N` | Giới hạn full HTML diff nhúng khoảng N dòng mỗi file. Mặc định: `0` (không giới hạn). Có đánh dấu phần bị cắt; comparison, verdict, count và machine export vẫn đầy đủ. |
-| `--exit-zero` | Trả `0` khi có file difference để CI thu report. Consistency failure đã bật vẫn trả `1`, còn lỗi input, scan hoặc output trả `2`. |
 
 #### CURRENT consistency
 
@@ -58,7 +57,6 @@ Các flag này điều khiển check trên CLI. Viewer dùng cùng checker trong
 | Flag | Công dụng và mặc định |
 |---|---|
 | `--rules RULES.json` | Thêm noise pattern của dự án vào built-in rule cho CLI/viewer, có guard chống pattern quá rộng. Mặc định không có custom rule; xem format tại [Custom noise rules](#custom-noise-rules). |
-| `--skip-var-renames` | Quick check rename C/C++ không an toàn; mặc định tắt. Có thể ẩn rewiring thật, gắn nhãn Assumed rename cho hunk bị fold. Không dùng để sign off review; xem [giới hạn noise](#cái-gì-được-tính-là-noise). |
 | `-h`, `--help` | In cú pháp/options CLI rồi thoát; không cần input. |
 | `--version` | Chỉ in version của tool rồi thoát; không cần input. |
 
@@ -68,7 +66,7 @@ Các flag này điều khiển check trên CLI. Viewer dùng cùng checker trong
 - `--baseline-rev` / `--current-rev` cần `old_dir` / `new_dir` là folder nằm trong Git repository. Không kết hợp với input ZIP hoặc `--check-current`; lỗi trả exit 2.
 - `--no-report` cần đủ hai input, không dùng cùng `--qt` / `--viewer`. Dùng report/export flag trong CLI comparison; viewer xuất HTML qua thao tác Export riêng.
 - `--consistency-config` và `--ignore-access-port-regex` cần `--check-consistency` hoặc `--check-current`. Cấu hình check trong viewer tại **Code Check**. Check qua CLI cần mã C đã sinh và không kết hợp với `--arxml-only`.
-- `--check-current` lấy input từ PATH, không nhận positional argument. Chấp nhận `--exclude`, `--current-name` và consistency options; `--no-report` / `--check-consistency` không bắt buộc. Option compare/report bị từ chối; `--json` / `--sarif` được chấp nhận. `--exit-zero` không bỏ qua failure của mode này.
+- `--check-current` lấy input từ PATH, không nhận positional argument. Chấp nhận `--exclude`, `--current-name` và consistency options; `--no-report` / `--check-consistency` không bắt buộc. Option compare/report bị từ chối; `--json` / `--sarif` được chấp nhận.
 
 ### Ví dụ
 
@@ -81,7 +79,7 @@ python -m compare_tool baseline current --report report.html --baseline-name "bu
 Xuất machine result không tạo HTML, bỏ qua file tạm:
 
 ```bash
-python -m compare_tool baseline current --no-report --exclude "*.tmp" --exclude "cache/*" --json result.json --sarif result.sarif --exit-zero
+python -m compare_tool baseline current --no-report --exclude "*.tmp" --exclude "cache/*" --json result.json --sarif result.sarif
 ```
 
 Chỉ review AUTOSAR/calibration surface:
@@ -102,17 +100,17 @@ So sánh hai commit gần nhất của một folder generated mà không cần c
 python -m compare_tool out/gen out/gen --baseline-rev HEAD~1 --json result.json
 ```
 
-Cho phép file difference và dùng consistency failure của CURRENT để quyết định exit code:
+Chỉ dùng consistency của CURRENT để quyết định exit code, không cần baseline (file difference không làm fail):
 
 ```bash
-python -m compare_tool baseline current --no-report --check-consistency --exit-zero
+python -m compare_tool --check-current current
 ```
 
 ## Cấu hình YAML
 
 Viewer tự lưu settings vào YAML trong thư mục cấu hình người dùng. Trong **Settings**, dùng **Import Config…** và **Export Config…** để chuyển cả policy Code Check và custom noise rules. Phạm vi Code Check được chỉnh trong workspace; bấm **Save scope as default** trước khi export nếu muốn mang theo phạm vi vừa sửa. Import chỉ sửa bản nháp; **Save** mới áp dụng, **Cancel** bỏ thay đổi. Config không chứa đường dẫn nguồn hoặc kết quả. Kích thước cửa sổ và **Nguồn gần đây** được lưu riêng trong `window-state.json` cạnh `settings.yaml`, nên config export không mang đường dẫn máy local; xóa file đó chỉ reset cửa sổ.
 
-CLI chỉ đọc YAML khi truyền `--config settings.yaml`. Flag được truyền rõ ràng có ưu tiên cao hơn file. `--export-config output.yaml` ghi settings đã resolve mà không chạy scan. Các flag `--no-arxml-only`, `--no-skip-var-renames`, `--no-check-consistency`, `--no-exit-zero` và `--clear-exclude` ghi đè giá trị bật trong YAML. Với bản Python, cài extra `config`; EXE và zipapp đã bundle YAML.
+CLI chỉ đọc YAML khi truyền `--config settings.yaml`. Flag được truyền rõ ràng có ưu tiên cao hơn file. `--export-config output.yaml` ghi settings đã resolve mà không chạy scan. Các flag `--no-arxml-only`, `--no-check-consistency` và `--clear-exclude` ghi đè giá trị bật trong YAML. File của bản cũ còn `compare.skip_var_renames` hoặc `compare.exit_zero` vẫn load được, kèm cảnh báo (stderr hoặc banner của viewer) và key đó bị bỏ qua; lần lưu sau sẽ xóa key. Key lạ khác vẫn là lỗi. Với bản Python, cài extra `config`; EXE và zipapp đã bundle YAML.
 
 ## Viewer side-by-side
 
@@ -169,7 +167,7 @@ Mở thư mục, So sánh với Git và Xuất report chỉ nằm trong menu **F
 
 So sánh và Code Check dùng chung một cửa sổ. Thanh chuyển dưới menu (hoặc **Xem**, `Ctrl+1` / `Ctrl+2`) đưa một view lên trước:
 
-- **So sánh**: phần diff, cùng các panel **Cây file**, **Thay đổi chính** và **Lưu ý regeneration**.
+- **So sánh**: phần diff, cùng các panel **Cây file** và **Thay đổi chính**. Regeneration advisory nằm trong HTML report và output terminal.
 - **Code Check**: danh sách finding, cùng các panel **Check setup**, **Bằng chứng** và **Đề xuất sửa**.
 
 Mỗi panel có thể đóng, di chuyển, tách nổi hoặc gộp tab, và menu **Xem** bật/tắt bất kỳ panel nào ở cả hai view, ví dụ đặt **Bằng chứng** cạnh diff. Mỗi view tự nhớ bố cục của mình, kể cả cho lần mở sau; **Xem → Khôi phục bố cục** đưa view hiện tại về mặc định.
@@ -242,7 +240,7 @@ môi trường Python chạy zipapp.
 
 ## Cái gì được tính là noise
 
-Đổi thứ tự lệnh được báo real change, kể cả scalar assignment có vẻ độc lập. Nối dòng C có thể đổi hành vi nên được giữ theo hướng bảo thủ. Nếu không đọc được nguồn khi render, HTML còn phần đọc được sẽ có banner REPORT INCOMPLETE và CLI trả exit 2 kể cả `--exit-zero`; viewer báo export thiếu nội dung.
+Đổi thứ tự lệnh được báo real change, kể cả scalar assignment có vẻ độc lập. Nối dòng C có thể đổi hành vi nên được giữ theo hướng bảo thủ. Nếu không đọc được nguồn khi render, HTML còn phần đọc được sẽ có banner REPORT INCOMPLETE và CLI trả exit 2; viewer báo export thiếu nội dung.
 
 Rule phải giải thích toàn bộ khác biệt; phần còn lại vẫn là real change.
 
@@ -255,8 +253,6 @@ Rule phải giải thích toàn bộ khác biệt; phần còn lại vẫn là r
 | Whitespace | Layout ngoài literal, line ending và BOM; indentation Python/YAML vẫn có ý nghĩa |
 
 Nội dung literal, control flow, call, indirect write và rename chưa chắc chắn vẫn là real change. C function, ARXML object và A2L block khớp nội dung có thể hiện là moved. Cặp Added/Deleted đủ chắc chắn có thể dùng chung một diff; verdict và exit code gốc vẫn giữ nguyên.
-
-`--skip-var-renames` có thể ẩn rewiring thật như `output = speed` đổi thành `output = torque`. Chỉ dùng để quét nhanh; output ghi rõ khi bật cờ này.
 
 ## Custom noise rules
 
@@ -306,7 +302,7 @@ python -m compare_tool baseline current --no-report --check-consistency
 
 `NOT CHECKED` nghĩa là có mục coverage bị bỏ qua, chưa có lời gọi RTE nào được đối chiếu với ARXML và không có finding.
 
-Các mục còn `UNCHECKED` hiện trạng thái `INCOMPLETE` và giữ nguyên exit code. Khác biệt file vẫn ảnh hưởng exit code của Compare. `--exit-zero` chỉ bỏ qua phần khác biệt đó. Với lệnh CLI cũ, bỏ cờ `--consistency-policy` cùng giá trị đi kèm.
+Các mục còn `UNCHECKED` hiện trạng thái `INCOMPLETE` và giữ nguyên exit code. Khác biệt file vẫn ảnh hưởng exit code của Compare; dùng `--check-current` để chỉ gate theo consistency. Với lệnh CLI cũ, bỏ cờ `--consistency-policy` cùng giá trị đi kèm.
 
 CURRENT finding hiện trên terminal và Code Check, và có thể xuất làm delivery record bằng `--json` / `--sarif`, từ `--check-current` hoặc comparison có `--check-consistency`. Không có trong HTML report.
 

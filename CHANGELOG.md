@@ -5,6 +5,22 @@ All notable changes to this project are documented here. Versions follow
 
 ## [Unreleased]
 
+- **One exit-code convention for every mode:** `0` clean, `1` real changes (or a Code Check FAIL with `--check-consistency`), `2` errors or an incomplete scan.
+- `--exit-zero` and `--skip-var-renames` are removed from the CLI and Settings. Variable swaps the quick check used to fold are real changes again.
+- The viewer no longer has a **Regeneration advisories** panel; the HTML report and the terminal still list them. Saved panel layouts reset once.
+
+### Upgrade notes
+
+If you script this tool:
+
+| Before | Now |
+|---|---|
+| `--exit-zero` to accept real changes | Accept exit code `1` in the script (fail only on `2`), or use `--check-current` to gate on consistency alone. |
+| `--check-consistency --exit-zero` | `--check-current CURRENT` |
+| `--skip-var-renames`, `--no-skip-var-renames`, `--no-exit-zero` | Remove the flag; argparse rejects it (exit `2`). |
+| `settings.yaml` with `compare.skip_var_renames` / `compare.exit_zero` | Still loads, with a warning; the key is ignored and dropped on the next save. |
+| JSON `settings.skip_var_renames`, `settings.exit_zero`, top-level `quick_check` | No longer written. |
+
 ## [4.0.0] — 2026-11-19
 
 - **One workspace with a menu bar.** File / View / Tools / Settings / Help replace the toolbar buttons: Open folders, Git compare and Export report are in **File**, with **Recent sources** (last eight folder/ZIP pairs and Git comparisons). Compare and Code Check are two views of one window (`Ctrl+1` / `Ctrl+2`); their side panels are docks you can close, move, float or show from **View**, and each view remembers its layout (**View → Reset layout**). The window remembers its size and position.
