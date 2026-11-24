@@ -69,10 +69,9 @@ Check one CURRENT snapshot against its AUTOSAR declarations, without a baseline.
 
 | Result | Meaning |
 |---|---|
-| PASS | No failed rules or coverage gaps |
-| PASS WITH EXCEPTIONS | Passed with coverage limits, policy settings or scoped exceptions |
+| PASS | No FAIL finding; ignored items, exceptions and skipped rules are listed, not a separate result |
 | NOT CHECKED | Coverage was skipped and no RTE calls were checked |
-| FAIL | At least one rule failed |
+| FAIL | At least one FAIL finding: a **codegen error** (C and ARXML disagree; Auto Fix or regenerate) or a **rule violation** (your policy; fix the model or the policy) |
 | INCOMPLETE | Missing input, a scan error or unchecked items; review coverage |
 
 The checker covers generated `.c` Sender/Receiver RTE calls against ARXML,
@@ -166,10 +165,9 @@ artifact liên quan nên kiểm tra) nằm trong HTML report và output terminal
 
 | Kết quả | Ý nghĩa |
 |---|---|
-| PASS | Các rule đều đạt và không có khoảng trống coverage |
-| PASS WITH EXCEPTIONS | Đạt với giới hạn coverage, policy hoặc exception theo phạm vi |
+| PASS | Không có finding FAIL; mục ignored, exception và rule bị skip được liệt kê, không thành kết quả riêng |
 | NOT CHECKED | Có phần bị bỏ qua và chưa kiểm tra RTE call nào |
-| FAIL | Có ít nhất một rule thất bại |
+| FAIL | Có ít nhất một finding FAIL: **lỗi codegen** (C và ARXML không khớp; Auto Fix hoặc gen lại code) hoặc **vi phạm rule** (policy của bạn; sửa model hoặc policy) |
 | INCOMPLETE | Thiếu input, có lỗi quét hoặc mục chưa kiểm tra. Xem coverage |
 
 Code Check đối chiếu RTE call Sender/Receiver trong file `.c` được sinh với

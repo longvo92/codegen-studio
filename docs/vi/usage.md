@@ -298,7 +298,16 @@ python -m compare_tool baseline current --no-report --check-consistency
 | Finding có severity `fail` | 1 |
 | Không có rule fail hoặc lỗi input | 0 |
 
-`PASS WITH EXCEPTIONS` có thể do coverage một phần, thiết lập policy được áp dụng hoặc ngoại lệ theo phạm vi. CLI và tab **Findings** trong Code Check liệt kê riêng `IGNORED` (giới hạn coverage hoặc khớp regex), `SKIPPED` (rule đặt thành `skip`) và `EXCEPTION` (ngoại lệ theo phạm vi khớp cùng lý do khai báo). Mỗi dòng có vị trí nguồn nếu xác định được. Mở **Coverage & policy** để xem tổng số và các thiết lập đã áp dụng.
+Kết quả là `PASS`, `FAIL`, `INCOMPLETE` và `NOT CHECKED`. Coverage một phần, thiết lập policy được áp dụng hoặc ngoại lệ theo phạm vi không làm thay đổi `PASS`; CLI và tab **Findings** trong Code Check liệt kê riêng `IGNORED` (giới hạn coverage hoặc khớp regex), `SKIPPED` (rule đặt thành `skip`) và `EXCEPTION` (ngoại lệ theo phạm vi khớp cùng lý do khai báo). Mỗi dòng có vị trí nguồn nếu xác định được. Mở **Coverage & policy** để xem tổng số và các thiết lập đã áp dụng.
+
+Mỗi finding có một loại:
+
+| Loại | Rule | Cách xử lý |
+|---|---|---|
+| Lỗi codegen (`codegen`) | `no_matching_port_dataelement`, `missing_access_point_in_arxml`, `inconsistent_arxml_access_mode`, `access_mode_mismatch`, `orphan_access` | C và ARXML không khớp: sửa ARXML hoặc gen lại code. |
+| Vi phạm rule (`rule`) | `forbidden_rte_api`, `forbidden_function`, `nvm_package`, `dem_package` | Code vi phạm policy bạn cấu hình: sửa model hoặc policy. |
+
+Finding lỗi đọc, scan và thiếu input (`input`) không thuộc loại nào; chúng làm kết quả thành `INCOMPLETE`.
 
 `NOT CHECKED` nghĩa là có mục coverage bị bỏ qua, chưa có lời gọi RTE nào được đối chiếu với ARXML và không có finding.
 
@@ -306,7 +315,7 @@ Các mục còn `UNCHECKED` hiện trạng thái `INCOMPLETE` và giữ nguyên 
 
 CURRENT finding hiện trên terminal và Code Check, và có thể xuất làm delivery record bằng `--json` / `--sarif`, từ `--check-current` hoặc comparison có `--check-consistency`. Không có trong HTML report.
 
-JSON có `kind: "current-check"` với `--check-current` (`kind: "compare"` với comparison), `schema: 1`, `exit_code`, `settings` và block `current_check`: `status`, `exit_code`, `scope`, số `coverage`, `policy` và `policy_notes`, cùng các mục `findings`, `unchecked`, `ignored`, `exceptions`, `skipped_findings`, mỗi mục có `rule`, `file`, `line`, `message` và tùy chọn `severity`, `data`. SARIF có một result `current/<RULE>` cho mỗi mục: `error` cho rule fail và lỗi scan/input, `warning` cho warn, `note` cho mục unchecked.
+JSON có `kind: "current-check"` với `--check-current` (`kind: "compare"` với comparison), `schema: 1`, `exit_code`, `settings` và block `current_check` (có `schema: 2` riêng): `status`, `exit_code`, `scope`, số `coverage`, `policy` và `policy_notes`, cùng các mục `findings`, `unchecked`, `ignored`, `exceptions`, `skipped_findings`, mỗi mục có `rule`, `file`, `line`, `message` và tùy chọn `severity`, `category` (`codegen`, `rule` hoặc `input`; có ở finding và skipped finding), `data`. SARIF có một result `current/<RULE>` cho mỗi mục, finding có thêm `properties.category`: `error` cho rule fail và lỗi scan/input, `warning` cho warn, `note` cho mục unchecked.
 
 ### Cấu hình policy
 

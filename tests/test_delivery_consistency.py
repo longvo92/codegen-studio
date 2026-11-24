@@ -176,7 +176,7 @@ class TestCurrentConsistency(unittest.TestCase):
                      'void Ctrl_Step(void) { helper(); }')
         check = self.check()
         self.assertEqual(check.exit_code, 0)
-        self.assertEqual(check.status, 'PASS WITH EXCEPTIONS')
+        self.assertEqual(check.status, 'PASS')
         self.assertEqual([f['reason'] for f in check.ignored_coverage],
                          ['RUNNABLE_NOT_RESOLVED'])
         self.assertEqual([f['reason'] for f in check.findings], ['ORPHAN_ACCESS'])
@@ -207,7 +207,7 @@ class TestCurrentConsistency(unittest.TestCase):
         self.assertTrue(check.notes)
         self.write('Other.c', 'void helper(void) { Rte_Read_Speed_Value(); }')
         check = self.check(config)
-        self.assertEqual(check.status, 'PASS WITH EXCEPTIONS')
+        self.assertEqual(check.status, 'PASS')
         self.assertEqual(check.checked_calls, 1)
         self.assertEqual([item['call'].file for item in check.ignored_coverage], ['Other.c'])
 
@@ -306,7 +306,7 @@ extern void Rte_Write_Output_Value(float32 value);
 ''')
         result = self.check()
         self.assertEqual(result.exit_code, 0)
-        self.assertEqual(result.status, 'PASS WITH EXCEPTIONS')
+        self.assertEqual(result.status, 'PASS')
         self.assertEqual(result.rte_calls_detected, 2)
         self.assertEqual(result.ignored_coverage[0]['call'].api, 'Rte_Unknown_Storage')
         code, output = self.cli('--check-current', str(self.root))
@@ -334,7 +334,7 @@ void Ctrl_Init(void) {}''', component('Ctrl', runnable() + runnable(name='Init',
         }))
         code, output = self.cli('--check-current', str(self.root), '--consistency-config', str(config))
         self.assertEqual(code, 0)
-        self.assertIn('Consistency: PASS WITH EXCEPTIONS (exit: 0)', output)
+        self.assertIn('Consistency: PASS (exit: 0)', output)
         self.assertIn('3 ignored item(s); 1 scoped exception(s).', output)
         self.assertIn('[IGNORED] IGNORED_ACCESS_PORT_REGEX Ctrl.c:3 Rte_Read_Platform_Value', output)
         self.assertIn('[IGNORED] IGNORED_RTE_CALL_REGEX Ctrl.c:4 Rte_Call_Service_Run', output)
@@ -373,7 +373,7 @@ void Ctrl_Other(void) { Rte_IRead_Ctrl_Other_Speed_Value(); }
 void App_Entry(void) { helper(); }
 ''', component('Ctrl', runnable(symbol='Entry', mode='DATA-READ-ACCESSS'), prefix='App_'))
         check = self.check(config)
-        self.assertEqual(check.status, 'PASS WITH EXCEPTIONS')
+        self.assertEqual(check.status, 'PASS')
         self.assertEqual([f['reason'] for f in check.ignored_coverage],
                          ['RUNNABLE_NOT_RESOLVED'])
         config['function_mappings'] = [{'file': 'Ctrl.c', 'function': 'helper',
@@ -413,7 +413,7 @@ rules:
                                 '--check-consistency', '--consistency-config', str(config),
                                 '--ignore-access-port-regex', '^Platform_')
         self.assertEqual(code, 0)
-        self.assertIn('Consistency: PASS WITH EXCEPTIONS (exit: 0)', output)
+        self.assertIn('Consistency: PASS (exit: 0)', output)
 
     def test_current_only_does_not_compare_or_write_reports(self):
         self.fixture()

@@ -39,7 +39,7 @@ import json
 from . import __version__, consistency
 
 SCHEMA = 1
-CURRENT_SCHEMA = 1
+CURRENT_SCHEMA = 2  # 2: no PASS WITH EXCEPTIONS status; findings carry category
 
 # how a verdict maps to a SARIF result level. Only these four are emitted as
 # findings; identical and the noise verdicts are not something to act on.
@@ -110,8 +110,10 @@ def _current_item(item, explanation):
            'message': str(explanation)}
     if 'severity' in item:
         out['severity'] = item['severity']
+    if 'category' in item:
+        out['category'] = item['category']
     out['data'] = _jsonable({k: v for k, v in item.items()
-                             if k not in ('reason', 'severity')})
+                             if k not in ('reason', 'severity', 'category')})
     return out
 
 
@@ -263,6 +265,8 @@ def _current_sarif(check):
         file, line = consistency.finding_location(item)
         result = {'ruleId': rule_id, 'level': level,
                   'message': {'text': '{}: {}'.format(item['reason'], text)}}
+        if 'category' in item:
+            result['properties'] = {'category': item['category']}
         if file:
             location = {'artifactLocation': {'uri': file}}
             if line is not None:

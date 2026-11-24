@@ -448,7 +448,7 @@ class CodeCheckPage(QWidget):
                                       self._summary_text, sum((previous - actual).values()),
                                       sum((actual & previous).values()), sum((actual - previous).values())))
         self._show_coverage(check)
-        self.tabs.setCurrentIndex(1 if status == 'PASS WITH EXCEPTIONS' and not self._rows else 0)
+        self.tabs.setCurrentIndex(0)
         self.severity.setEnabled(True)
         self.search.setEnabled(True)
         self._filter_rows()

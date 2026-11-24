@@ -172,8 +172,8 @@ class CurrentTreeCheck:
             or any(item['reason'] in _COVERAGE_LIMITS for item in self.exemptions))
         if has_ignored_coverage and self.checked_calls == 0 and not self.findings:
             return 'NOT CHECKED'
-        if has_ignored_coverage or self.skipped_rules or self.exemptions or self.notes:
-            return 'PASS WITH EXCEPTIONS'
+        # ignored coverage, scoped exceptions, skipped rules and policy notes
+        # stay visible as counts and items; they never make a status of their own
         return 'PASS'
 
 
@@ -184,17 +184,38 @@ _ARXML_ACCESS_CONTAINERS = {
     'DATA-RECEIVE-POINT-BY-VALUES': ('READ', 'EXPLICIT'),
     'DATA-SEND-POINTS': ('WRITE', 'EXPLICIT'),
 }
-_CHECKER_RULES = frozenset((
-    'forbidden_rte_api',
-    'no_matching_port_dataelement',
-    'missing_access_point_in_arxml',
-    'inconsistent_arxml_access_mode',
-    'access_mode_mismatch',
-    'orphan_access',
-    'nvm_package',
-    'dem_package',
-    'forbidden_function',
-))
+# Finding categories. A codegen error is C and ARXML disagreeing: Auto Fix or
+# regenerating the code resolves it. A rule violation breaks a policy the user
+# configured: only a model or policy change resolves it. Scan and input
+# findings belong to neither -- they mean the check could not run completely.
+CODEGEN = 'codegen'
+RULE = 'rule'
+INPUT = 'input'
+CATEGORY_LABEL = {CODEGEN: 'codegen error', RULE: 'rule violation', INPUT: 'input error'}
+_INPUT_REASONS = ('CONSISTENCY_SCAN_ERROR', 'CONSISTENCY_INPUT_INCOMPLETE')
+# The one source of truth for checker rules: a rule cannot exist without a
+# category (``_CHECKER_RULES`` is derived from it).
+RULE_CATEGORY = {
+    'no_matching_port_dataelement': CODEGEN,
+    'missing_access_point_in_arxml': CODEGEN,
+    'inconsistent_arxml_access_mode': CODEGEN,
+    'access_mode_mismatch': CODEGEN,
+    'orphan_access': CODEGEN,
+    'forbidden_rte_api': RULE,
+    'forbidden_function': RULE,
+    'nvm_package': RULE,
+    'dem_package': RULE,
+}
+_CHECKER_RULES = frozenset(RULE_CATEGORY)
+
+
+def finding_category(finding: Dict[str, Any]) -> str:
+    """``codegen``, ``rule`` or ``input`` for a finding. An unknown reason is
+    a programming error, never silently filed under a category."""
+    reason = finding['reason']
+    if reason in _INPUT_REASONS:
+        return INPUT
+    return RULE_CATEGORY[reason.lower()]
 _COVERAGE_LIMITS = {
     'UNSUPPORTED_RTE_API': 'This RTE API is outside the supported ARXML checks.',
     'RUNNABLE_NOT_RESOLVED': 'The C function could not be mapped to a unique ARXML runnable.',
@@ -852,16 +873,17 @@ def validate_checker_regex(config: Dict[str, Any],
 def _classify(findings, config):
     out, skipped = [], []
     for finding in findings:
-        if finding['reason'] in ('CONSISTENCY_SCAN_ERROR', 'CONSISTENCY_INPUT_INCOMPLETE'):
-            out.append(finding)
+        item = dict(finding)
+        item['category'] = finding_category(finding)
+        if finding['reason'] in _INPUT_REASONS:
+            out.append(item)
             continue
         severity = config['rules'].get(finding['reason'].lower(), 'fail')
         if severity == 'skip':
-            skipped.append(finding)
+            skipped.append(item)
             continue
         if severity == 'off':
             continue
-        item = dict(finding)
         item['severity'] = severity
         out.append(item)
     return out, skipped

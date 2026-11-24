@@ -121,7 +121,7 @@ class TestServicePolicy(unittest.TestCase):
         self.config['nvm_packages'] = []
         check = self.check()
         self.assertEqual(check.exit_code, 0)
-        self.assertEqual(check.status, 'PASS WITH EXCEPTIONS')
+        self.assertEqual(check.status, 'PASS')
         self.assertEqual(check.checked_calls, 1)
         self.assertEqual(check.ignored_coverage[0]['reason'], 'SERVICE_PACKAGE_NOT_CONFIGURED')
         self.config['nvm_packages'] = ['/Services/NvM']
