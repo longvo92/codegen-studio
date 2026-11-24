@@ -188,16 +188,7 @@ từ **Source ARXML** đã generate vào **Master**. Chọn hai thư mục tách
 không lồng nhau, mỗi thư mục chứa một bộ định nghĩa nhất quán. Source chỉ được đọc.
 Bấm **Xem trước thay đổi** để kiểm tra toàn bộ mục bổ sung, file đích, cảnh báo
 và lỗi chặn. **Cập nhật Master** ghi trực tiếp khi toàn bộ kế hoạch hợp lệ và
-có bổ sung. Có thể dùng CLI:
-
-```powershell
-compare-tool --arxml-handler --master Master --source Generated
-compare-tool --arxml-handler --master Master --source Generated --apply --xsd AUTOSAR_00047.xsd
-compare-tool --arxml-handler --master Master --source Generated --report PatchReport
-compare-tool --check-current Current --fix-auto
-compare-tool --check-current Current --fix-auto --fix-stage StagedSource
-compare-tool --check-current Current --fix-master Current/Master --fix-source Generated
-```
+có bổ sung. Trong terminal, dùng [Auto Fix](#auto-fix-trong-terminal).
 
 Code Check hiển thị **Đề xuất sửa** cho các finding được hỗ trợ. Với lỗi thiếu
 định nghĩa S/R, tool tự tìm cả hai input, không cần nhập:
@@ -206,7 +197,7 @@ Code Check hiển thị **Đề xuất sửa** cho các finding được hỗ tr
 - **Source** là ARXML vừa generate của model sinh ra lời gọi lỗi. Model và **Model version** lấy từ header của file C đó. Tool tìm `<Model>_autosar_rtw/<Model>_component.arxml` trong thư mục codegen đặt ở **Cài đặt → Code Check → Sửa ARXML**, hoặc khi để trống thì tự dò quanh CURRENT (CURRENT và tối đa ba thư mục cha, sâu ba cấp, tối đa 3000 thư mục; nếu chạm giới hạn này hoặc gặp thư mục không đọc được thì dừng và yêu cầu đặt thư mục trong Cài đặt). Chỉ dùng ARXML có header ghi đúng Model version đó, bản generate mới nhất nếu có nhiều bản, cùng ARXML interface/data type dùng chung được generate bên cạnh. Bản export kiến trúc đầy đủ (thư mục chứa ARXML riêng của các model hoặc `*_composition.arxml`) không bao giờ được dùng.
 - Khi không chứng minh được bản khớp, đề xuất sẽ nói rõ lý do, ví dụ `Generated ARXML for model X is 1.76, the code is 1.77: regenerate the ARXML.`; khi đó không có bản sửa.
 
-Chỉ cần chạy Code Check: input được tìm trong lúc chạy và không hiển thị trong viewer (`--fix-auto` in chúng ra terminal). Tool
+Chỉ cần chạy Code Check: input được tìm trong lúc chạy và không hiển thị trong viewer. Tool
 kiểm tra toàn bộ bản sửa rồi chạy lại checker trên bản sao tạm với cùng policy
 và phạm vi. **Xem trước bản sửa** hiển thị bản sửa ngay dưới finding, đánh dấu sao
 các bổ sung liên quan, khi finding đã hết trên bản sao mà không phát sinh lỗi mới.
@@ -216,10 +207,10 @@ Review toàn bộ bổ sung rồi bấm **Cập nhật Master** tại đó; XSD 
 Khi một bản sửa đang ghi hoặc cần khôi phục, nơi còn lại (tại chỗ hoặc Xử lý ARXML)
 không được ghi.
 Với input ZIP, giải nén ra thư mục làm việc rồi chạy lại Code Check trước khi
-tạo bản sửa. Trong terminal, `--fix-auto` chạy cùng cách dò (section `repair` của `--config` đặt thư mục codegen và XSD); `--fix-stage DIR` giữ Source đã tìm trong một thư mục mới hoặc rỗng ngoài CURRENT để lệnh `--arxml-handler … --apply` được in ra chạy được. `--fix-master`/`--fix-source` vẫn dùng được để chỉ định tay. Các flag này chỉ đánh giá bản sửa và giữ exit code của lần kiểm tra gốc.
+tạo bản sửa.
 
 Handler hỗ trợ tài liệu AUTOSAR R4 khai báo `AUTOSAR_00047.xsd`. Để validate
-theo XSD lúc Apply, đặt schema cục bộ (các file import để cạnh) trong Cài đặt, hoặc `--xsd` cho CLI của handler. Nếu không chọn XSD,
+theo XSD lúc Apply, đặt schema cục bộ (các file import để cạnh) trong Cài đặt. Nếu không chọn XSD,
 tool vẫn kiểm tra cấu trúc và reference. Xung đột, dependency không được hỗ trợ
 và input đã thay đổi sẽ chặn ghi. Các định nghĩa hiện có được giữ nguyên. C/S,
 NV-Data, PR-Port và tạo component hoặc runnable nằm ngoài phạm vi import.
@@ -228,8 +219,21 @@ NV-Data, PR-Port và tạo component hoặc runnable nằm ngoài phạm vi impo
 trong phiên desktop nếu file chưa bị chỉnh từ bên ngoài. Nếu rollback chưa hoàn
 tất, giữ phiên mở và thử lại Hoàn tác sau khi xử lý lỗi truy cập file. Đóng
 process sẽ mất dữ liệu Undo. Tool thay thế nguyên tử từng file. Hãy dùng Master
-đã sao lưu riêng nếu cần phục hồi sau khi process hoặc máy bị dừng. CLI mất dữ
-liệu Undo khi kết thúc.
+đã sao lưu riêng nếu cần phục hồi sau khi process hoặc máy bị dừng.
+
+### Auto Fix trong terminal
+
+`--check-current` luôn kết thúc bằng một dòng: `Auto Fix: available (N)`, `Auto Fix: no codegen errors to fix`, hoặc `Auto Fix: blocked` kèm lý do. Thêm `--auto-fix` để áp dụng:
+
+```powershell
+compare-tool --check-current Current --auto-fix
+```
+
+- All-or-nothing trên các lỗi codegen mức FAIL: chỉ cần một lỗi không sửa được (access mode lệch, Model version lệch, xung đột, XSD lỗi) thì không ghi gì và in lý do. Vi phạm rule không chặn và không bị sửa; finding WARN không chặn.
+- Ghi toàn bộ plan đã kiểm chứng vào ARXML của CURRENT trong một transaction, kể cả phần bổ sung không gắn với finding nào (đúng như khi gen lại code), rồi chạy lại Code Check. Terminal in danh sách file ARXML đã sửa. JSON báo kết quả sau khi sửa và thêm block `auto_fix`: `requested`, `available`, `applied`, `count`, `changed_files`, `blockers`.
+- Exit code: kết quả kiểm tra sau khi sửa (`0` khi hết FAIL, `1` nếu còn vi phạm rule). Bị chặn: `1`, không ghi gì. Ghi lỗi thì rollback và trả `2`.
+- Input ZIP bị từ chối (exit `2`). Terminal không có Undo: hãy giữ CURRENT trong version control.
+- Thư mục codegen và XSD lấy từ section `repair` của `--config`.
 
 **Lưu báo cáo** hoặc `--report` ghi `patch_report.txt` và `patch_report.json`
 vào thư mục mới hoặc rỗng, tách biệt với input. Handler trả `0` nếu Preview hoặc

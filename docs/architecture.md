@@ -29,8 +29,9 @@ Paths are relative to `compare_tool/`.
 
 The optional lxml-backed engine lives in `compare_tool/arxml_handler/`.
 It uses the complete AUTOSAR identity and namespace-aware XML instead of Compare's
-noise rules. The CLI and Qt share planning, pre-write validation,
-Master locking, rollback, in-session undo and report export. In Qt,
+noise rules. It has no command line of its own: the CLI reaches it only through
+Auto Fix (below). Qt shares its planning, pre-write validation, Master locking,
+rollback, in-session undo and report export. In Qt,
 `qtviewer/repair_panel.py` (`RepairPanel`) is the one preview/apply/undo/report
 engine with two hosts: the inline repair under a Code Check finding (plan from
 `assess_fix`, re-verified before writing) and `qtviewer/arxml_handler.py`, the
@@ -48,8 +49,23 @@ call's owner, full references and expected mode, with a matching planned operati
 Handler revalidates that result before Apply. Code Check reruns after Apply or Undo
 from its repair flow. Other overlapping results must be rescanned.
 
+Auto Fix is the one entry point for writing a repair from the CLI (and, from Phase 4,
+the GUI): `plan_auto_fix(root, check, ...) -> AutoFix` targets every FAIL finding with
+`category == 'codegen'` (`codegen_failures`) and is all-or-nothing. It is available
+only when every target is a `candidate`, `assess_auto_fix` produced a valid plan
+whose copy-check adds no FAIL, and every target is in `assessment.related`;
+otherwise `blockers` holds one message per cause. Rule violations and WARN
+findings never block it. `writable=False` (ZIP or Git revision) blocks it.
+`apply_auto_fix` refuses when the SHA-256 fingerprint of CURRENT's `.c`/`.arxml`
+changed since planning, then writes the whole validated plan through
+`apply_patch` (`file_transaction`: one transaction, rollback on failure) and
+returns the `PatchResult`. `undo_auto_fix` restores bytes and timestamps. A plan
+is used once. `main._run_current` prints `AutoFix.summary()` and the blockers for
+every `--check-current`; `--auto-fix` applies it, reruns the check, and passes the
+`auto_fix` block to `serialize.build_current`.
+
 `fix_sources.py` (standard library) finds those inputs for `assess_auto_fix`, the
-viewer and `--fix-auto`. The model and Model version come from the header of the
+viewer and Auto Fix. The model and Model version come from the header of the
 failing call's C file; Master is the one CURRENT folder defining the failing runnables;
 Source is `<Model>_autosar_rtw` ARXML with the same Model version (newest stamp wins)
 plus the shared dictionary ARXML beside it, found in `repair.codegen_root` or by a

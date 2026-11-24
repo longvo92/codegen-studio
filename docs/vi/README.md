@@ -30,7 +30,7 @@ cd codegen-compare-tool
 python -m compare_tool baseline current --report report.html
 ```
 
-CLI Compare và Code Check chỉ dùng Python standard library. Để cài viewer và ARXML Handler:
+CLI Compare và Code Check chỉ dùng Python standard library. Để cài viewer và Auto Fix (`lxml`):
 
 ```bash
 python -m pip install -e ".[viewer,arxml]"
@@ -54,7 +54,7 @@ python -m compare_tool --check-current current
 | Lọc noise | Lọc generator noise đã chứng minh, giữ khác biệt chưa giải thích được |
 | Desktop viewer | Review side-by-side |
 | Workspace Code Check | Check một folder/ZIP CURRENT với finding, source context và policy coverage |
-| ARXML Handler | Xem trước và cập nhật các bổ sung S/R từ ARXML đã generate. Code Check có thể đề xuất và kiểm chứng bản sửa. |
+| Auto Fix | Bổ sung khai báo S/R đã kiểm chứng từ ARXML đã generate vào CURRENT khi C và ARXML không khớp, all-or-nothing; trên terminal dùng `--check-current --auto-fix`. |
 | HTML report | Chia sẻ offline hoặc làm CI artifact |
 | `--no-report` | Xem summary và diagnostics trên terminal |
 | `--check-current PATH` | Kiểm tra RTE/ARXML trong CURRENT trước delivery |

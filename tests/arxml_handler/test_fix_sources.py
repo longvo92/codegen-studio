@@ -83,7 +83,7 @@ def test_auto_repair_plans_the_missing_definitions(codegen_layout):
         assert result.plan, result.status
         indices = result.related[finding_key(finding)]
         assert {result.plan.operations[i].record.Category for i in indices} == {"DataElement", "RunnableAccess"}
-        assert "Can fix" in suggestion(finding, result)
+        assert "Auto Fix can fix this" in suggestion(finding, result)
         assert result.sources.staged.exists()   # the plan still needs it
     finally:
         result.sources.close()
@@ -198,18 +198,7 @@ def test_codegen_inside_current_is_noted_and_never_the_master(codegen_layout):
         assert any("inside CURRENT" in str(note) for note in sources.notes)
 
 
-def test_cli_fix_auto_previews_and_keeps_the_exit_code(codegen_layout, capsys, tmp_path):
-    layout = codegen_layout()
-    stage = tmp_path / "stage"
-    assert main(["--check-current", str(layout["current"]), "--fix-auto", "--fix-stage", str(stage)]) == 1
-    out = capsys.readouterr().out
-    assert "Repair inputs (auto):" in out
-    assert "Source: model Ctrl 1.77" in out
-    assert "[FIX] RunnableAccess" in out and "--source" in out and str(stage.resolve()) in out
-    assert sorted(p.name for p in stage.iterdir())[0] == "Ctrl_component.arxml"
-
-
-def test_cli_fix_auto_reads_the_codegen_folder_from_config(codegen_layout, capsys, tmp_path):
+def test_cli_auto_fix_reads_the_codegen_folder_from_config(codegen_layout, capsys, tmp_path):
     pytest.importorskip("yaml")   # --config is YAML; the arxml-only install has no PyYAML
     from compare_tool import config as app_config
 
@@ -220,26 +209,8 @@ def test_cli_fix_auto_reads_the_codegen_folder_from_config(codegen_layout, capsy
     settings["repair"]["codegen_root"] = str(far)
     path = tmp_path / "settings.yaml"
     app_config.save(path, settings)
-    assert main(["--config", str(path), "--check-current", str(layout["current"]), "--fix-auto"]) == 1
-    out = capsys.readouterr().out
-    assert "(Settings)" in out and "[FIX]" in out
-    assert "rerun with --fix-stage DIR" in out
-
-
-@pytest.mark.parametrize("argv", [
-    ["--fix-auto"],
-    ["--check-current", ".", "--fix-auto", "--fix-master", "m", "--fix-source", "s"],
-    ["--check-current", ".", "--fix-stage", "x"],
-])
-def test_cli_fix_auto_misuse_exits_2(argv):
-    with pytest.raises(SystemExit) as exit_info:
-        main(argv)
-    assert exit_info.value.code == 2
-
-
-def test_cli_fix_stage_must_be_outside_current(codegen_layout):
-    layout = codegen_layout()
-    with pytest.raises(SystemExit) as exit_info:
-        main(["--check-current", str(layout["current"]), "--fix-auto",
-              "--fix-stage", str(layout["current"] / "stage")])
-    assert exit_info.value.code == 2
+    assert main(["--config", str(path), "--check-current", str(layout["current"])]) == 1
+    assert "Auto Fix: available (1)" in capsys.readouterr().out
+    # without the Settings folder the far codegen output is not found
+    assert main(["--check-current", str(layout["current"])]) == 1
+    assert "Auto Fix: blocked" in capsys.readouterr().out

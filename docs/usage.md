@@ -189,16 +189,8 @@ runnable access points from generated **Source ARXML** into **Master**. Use two
 separate, non-nested folders with one coherent definition set each. Source stays
 read-only. Select **Preview Changes** to review every addition, destination,
 warning and blocker. **Update Master** writes in place only if the entire plan
-passes validation and has additions. For repeatable automation:
-
-```powershell
-compare-tool --arxml-handler --master Master --source Generated
-compare-tool --arxml-handler --master Master --source Generated --apply --xsd AUTOSAR_00047.xsd
-compare-tool --arxml-handler --master Master --source Generated --report PatchReport
-compare-tool --check-current Current --fix-auto
-compare-tool --check-current Current --fix-auto --fix-stage StagedSource
-compare-tool --check-current Current --fix-master Current/Master --fix-source Generated
-```
+passes validation and has additions. In the terminal, use
+[Auto Fix](#auto-fix-in-the-terminal).
 
 Code Check displays **Suggested fix** with each supported finding. For missing
 S/R definitions it finds both inputs itself; nothing is typed:
@@ -207,7 +199,7 @@ S/R definitions it finds both inputs itself; nothing is typed:
 - **Source** is the freshly generated ARXML of the model that produced the failing call. The model and its **Model version** come from the header of that C file. The tool looks for `<Model>_autosar_rtw/<Model>_component.arxml` in the codegen output folder set in **Settings → Code Check → ARXML repair**, or, when that is empty, around CURRENT (CURRENT and up to three parent folders, three levels down, at most 3000 folders; a search that reaches that limit or meets an unreadable folder stops and asks for the folder in Settings). It uses only ARXML whose header shows the same Model version, the newest generation if there are several, plus the shared interface/data type ARXML generated beside it. A full architecture export (a folder holding the models' own ARXML or a `*_composition.arxml`) is never used.
 - When nothing provably matches, the suggestion says why, for example `Generated ARXML for model X is 1.76, the code is 1.77: regenerate the ARXML.` No fix is offered then.
 
-Running Code Check is all it takes: the inputs are found during the run and are not listed in the viewer (`--fix-auto` prints them in the terminal). The tool validates the complete patch on a private copy of the Source and rechecks a temporary copy of CURRENT with the same
+Running Code Check is all it takes: the inputs are found during the run and are not listed in the viewer. The tool validates the complete patch on a private copy of the Source and rechecks a temporary copy of CURRENT with the same
 policy and scope. **Preview fix** shows the patch right below the finding,
 with the additions tied to it starred, once the finding is resolved on the copy
 without new failures. Review all additions, then choose **Update Master** there;
@@ -215,10 +207,10 @@ the optional XSD in **Settings → Code Check → ARXML repair** validates the w
 CURRENT, and **Undo Last Update** stays below the results even when the finding
 is gone. While one repair writes or needs recovery, the other (inline or
 ARXML Handler) cannot write. For ZIP input, extract to a working folder and
-run Code Check again before creating a fix. In the terminal, `--fix-auto` runs the same detection (the `repair` section of `--config` sets the codegen folder and XSD); `--fix-stage DIR` keeps the detected Source in a new or empty folder outside CURRENT so the printed `--arxml-handler … --apply` command works. `--fix-master`/`--fix-source` remain as explicit inputs. These flags only evaluate a patch and keep the exit code of the original check.
+run Code Check again before creating a fix.
 
 The handler supports AUTOSAR R4 namespace documents declaring
-`AUTOSAR_00047.xsd`. Set a local schema (with its imports beside it) in Settings, or `--xsd` for the handler CLI, to validate against
+`AUTOSAR_00047.xsd`. Set a local schema (with its imports beside it) in Settings to validate against
 the XSD during Apply. Built-in structural and reference checks also run without
 an XSD. Conflicts, unsupported dependencies and changed inputs block writes.
 Existing definitions are preserved. C/S, NV-Data, PR-Ports, and creation of
@@ -229,7 +221,21 @@ times within the desktop session, provided the files have not changed externally
 If rollback needs recovery, keep the session open and retry Undo after fixing
 file access. Ending the process loses the undo data. Writes replace each file
 atomically. Use an independently backed-up Master if you need recovery across a
-process or machine failure. The CLI loses undo data when it exits.
+process or machine failure.
+
+### Auto Fix in the terminal
+
+`--check-current` always ends with one line: `Auto Fix: available (N)`, `Auto Fix: no codegen errors to fix`, or `Auto Fix: blocked` followed by the reasons. Add `--auto-fix` to apply it:
+
+```powershell
+compare-tool --check-current Current --auto-fix
+```
+
+- It is all or nothing over codegen errors at FAIL: if one cannot be fixed (an access-mode mismatch, a Model version mismatch, a conflict, an XSD failure), nothing is written and the reasons are printed. Rule violations never block it and are never changed; WARN findings do not block it.
+- It writes the whole validated plan into CURRENT's ARXML in one transaction, including additions not tied to a finding (what regeneration declares), then runs Code Check again. The terminal lists the changed ARXML files. JSON reports the post-fix result and adds an `auto_fix` block: `requested`, `available`, `applied`, `count`, `changed_files`, `blockers`.
+- Exit code: the post-fix check (`0` once every FAIL is gone, `1` if rule violations remain). Blocked: `1`, nothing written. A failed write is rolled back and exits `2`.
+- ZIP input is refused (exit `2`). There is no undo in the terminal: keep CURRENT under version control.
+- The codegen output folder and XSD come from the `repair` section of `--config`.
 
 **Save Report** or `--report` writes `patch_report.txt` and `patch_report.json`
 to a separate new or empty folder. Handler exit codes are `0` for successful

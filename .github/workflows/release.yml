@@ -111,7 +111,7 @@ jobs:
         shell: pwsh
         run: |
           $env:CODEGEN_TEST_EXE = (Resolve-Path dist/compare-tool.exe).Path
-          python -m pytest -q tests/arxml_handler/test_repair.py -k frozen_handler
+          python -m pytest -q tests/arxml_handler/test_repair.py -k frozen_auto_fix
 
       # uploaded on a rehearsal too: the point of a rehearsal is to be able to
       # look at what would have shipped

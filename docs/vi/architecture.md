@@ -29,8 +29,9 @@ Path tương đối với `compare_tool/`.
 
 Engine tùy chọn dùng lxml trong `compare_tool/arxml_handler/` được chuyển từ
 arxml_handler tại `4e27ad9`. Engine dùng định danh AUTOSAR đầy đủ và XML có
-namespace. CLI và Qt dùng chung bước lập kế hoạch, validation, khóa Master,
-rollback, Undo trong phiên và export report. Trong Qt, `qtviewer/repair_panel.py`
+namespace. Engine không có CLI riêng: CLI chỉ dùng nó qua Auto Fix (bên dưới).
+Qt dùng chung bước lập kế hoạch, validation, khóa Master, rollback, Undo trong
+phiên và export report. Trong Qt, `qtviewer/repair_panel.py`
 (`RepairPanel`) là engine xem trước/áp dụng/hoàn tác/report duy nhất với hai nơi dùng:
 bản sửa tại chỗ dưới finding Code Check (kế hoạch từ `assess_fix`, kiểm chứng lại
 trước khi ghi) và `qtviewer/arxml_handler.py`, trang Master/Source/XSD thủ công hiển
@@ -46,8 +47,22 @@ access mode và operation liên quan. Handler xác minh lại trước khi Apply
 Code Check tự chạy lại sau Apply hoặc Undo từ luồng sửa. Các kết quả khác liên
 quan đến Master phải được quét lại.
 
+Auto Fix là entry point duy nhất để ghi bản sửa từ CLI (và GUI từ Phase 4):
+`plan_auto_fix(root, check, ...) -> AutoFix` nhắm mọi finding FAIL có
+`category == 'codegen'` (`codegen_failures`) theo kiểu all-or-nothing. Chỉ
+available khi mọi target là `candidate`, `assess_auto_fix` cho plan hợp lệ mà
+bản sao không phát sinh FAIL mới, và mọi target nằm trong `assessment.related`;
+nếu không, `blockers` có một message cho mỗi nguyên nhân. Vi phạm rule và finding
+WARN không chặn. `writable=False` (ZIP hoặc Git revision) thì bị chặn.
+`apply_auto_fix` từ chối khi fingerprint SHA-256 của `.c`/`.arxml` trong CURRENT
+đổi sau khi lập plan, rồi ghi toàn bộ plan qua `apply_patch` (`file_transaction`:
+một transaction, rollback khi lỗi) và trả về `PatchResult`. `undo_auto_fix` khôi
+phục bytes và timestamp. Mỗi plan chỉ dùng một lần. `main._run_current` in
+`AutoFix.summary()` và blockers cho mọi `--check-current`; `--auto-fix` áp dụng,
+chạy lại check và đưa block `auto_fix` vào `serialize.build_current`.
+
 `fix_sources.py` (chỉ dùng thư viện chuẩn) tìm các input đó cho `assess_auto_fix`,
-viewer và `--fix-auto`. Model và Model version lấy từ header file C của lời gọi lỗi;
+viewer và Auto Fix. Model và Model version lấy từ header file C của lời gọi lỗi;
 Master là thư mục duy nhất trong CURRENT định nghĩa các runnable lỗi; Source là ARXML
 trong `<Model>_autosar_rtw` có cùng Model version (bản mới nhất) cùng ARXML dictionary
 dùng chung bên cạnh, tìm trong `repair.codegen_root` hoặc dò có giới hạn quanh CURRENT,

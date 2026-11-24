@@ -10,7 +10,6 @@ from compare_tool.arxml_handler import diff_engine
 from compare_tool.arxml_handler import file_transaction
 from compare_tool.arxml_handler.arxml_parser import Dataset, PatcherError, semantic, uuid_key
 from compare_tool.arxml_handler.diff_engine import scan
-from compare_tool.arxml_handler.cli import main
 from compare_tool.arxml_handler.patch_engine import apply_patch, save_report
 
 MASTER_UUID = "a1111111-b111-4111-8111-c11111111111"
@@ -243,14 +242,13 @@ def test_uuid_reassignment_rollback_preserves_master(inputs, monkeypatch):
     assert Dataset.load(master).manifest() == before
 
 
-def test_cli_exports_planned_uuid_changes(inputs, capsys):
+def test_report_exports_planned_uuid_changes(inputs):
     old = identified(element("Old"), "VARIABLE-DATA-PROTOTYPE", MASTER_UUID)
     master, source, output = inputs(
         master_elements=old,
         source_elements=identified(element(), "VARIABLE-DATA-PROTOTYPE", MASTER_UUID),
     )
-    assert main(["--master", str(master), "--source", str(source), "--report", str(output)]) == 0
-    assert "reassigned 1 UUID(s)" in capsys.readouterr().out
+    save_report(scan(master, source), output)
     report = json.loads((output / "patch_report.json").read_text(encoding="utf-8"))
     assert len(report["uuid_changes"]) == 1
 
