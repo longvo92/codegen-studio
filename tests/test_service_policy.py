@@ -312,20 +312,18 @@ int Helper(int flag) { if (flag) return 0; else return banned(); }
                     self.assertEqual(check.skipped_rules, skipped * (3 if pattern == '*' else 1))
                     self.assertTrue(all(f['severity'] == severity for f in findings))
 
-    def test_cli_else_return_failure_survives_exit_zero(self):
+    def test_cli_else_return_failure_exits_one(self):
         self.config['forbidden_functions'] = ['banned']
         self.code.write_text(SERVICE_CODE + '''
 int Helper(int flag) { if (flag) return 0; else return banned(); }
 ''', encoding='utf-8')
         path = self.root / 'policy.json'
         path.write_text(json.dumps(self.config), encoding='utf-8')
-        for flags in ([], ['--exit-zero']):
-            with self.subTest(flags=flags):
-                output = io.StringIO()
-                with contextlib.redirect_stdout(output):
-                    code = main(['--check-current', str(self.root), '--consistency-config', str(path)] + flags)
-                self.assertEqual(code, 1)
-                self.assertIn('FORBIDDEN_FUNCTION Ctrl.c:5', output.getvalue())
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(['--check-current', str(self.root), '--consistency-config', str(path)])
+        self.assertEqual(code, 1)
+        self.assertIn('FORBIDDEN_FUNCTION Ctrl.c:5', output.getvalue())
 
     def test_forbidden_policy_is_not_bypassed_by_port_ignore_or_package_warning(self):
         self.config['forbidden_functions'] = ['Rte_Call_*']
@@ -366,13 +364,13 @@ struct Value *GetValue(void) { banned(); }
         self.assertEqual([f['reason'] for f in check.ignored_coverage],
                          ['SERVICE_PACKAGE_NOT_CONFIGURED'] * 2)
 
-    def test_cli_uses_same_config_and_exit_zero_cannot_hide_failures(self):
+    def test_cli_uses_same_config(self):
         path = self.root / 'policy.json'
         self.config['forbidden_functions'] = ['Rte_Call_StoredData_ReadBlock']
         path.write_text(json.dumps(self.config), encoding='utf-8')
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            code = main(['--check-current', str(self.root), '--consistency-config', str(path), '--exit-zero'])
+            code = main(['--check-current', str(self.root), '--consistency-config', str(path)])
         self.assertEqual(code, 1)
         self.assertIn('FORBIDDEN_FUNCTION Ctrl.c:2', output.getvalue())
         self.assertIn('2 / 2 RTE call(s) checked', output.getvalue())

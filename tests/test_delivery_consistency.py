@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -65,6 +66,27 @@ class TestCurrentConsistency(unittest.TestCase):
             code = main(list(args))
         return code, output.getvalue()
 
+    def test_compare_exit_code_matrix_with_and_without_consistency_check(self):
+        # one convention for every mode: 0 clean, 1 real change or Code Check
+        # FAIL with --check-consistency, 2 incomplete scan
+        self.fixture()
+        baseline = self.base / 'baseline'
+        shutil.copytree(self.root, baseline)
+
+        def run(*flags):
+            return self.cli(str(baseline), str(self.root), '--no-report', *flags)[0]
+
+        self.assertEqual((run(), run('--check-consistency')), (0, 0))
+        self.write('notes.txt', 'new')
+        self.assertEqual((run(), run('--check-consistency')), (1, 1))
+        (self.root / 'notes.txt').unlink()
+        self.fixture('void Ctrl_Step(void) { Rte_Write_Speed_Value(1); }')
+        shutil.rmtree(baseline)
+        shutil.copytree(self.root, baseline)
+        self.assertEqual((run(), run('--check-consistency')), (0, 1))
+        (self.root / 'bad.txt').write_bytes(b'\xff\xfe\x41')
+        self.assertEqual((run(), run('--check-consistency')), (2, 2))
+
     def test_missing_inputs_never_pass(self):
         self.assertEqual(self.check().exit_code, 2)
         self.write('Ctrl.c', 'void Step(void) { Rte_Read_Speed_Value(); }')
@@ -72,7 +94,7 @@ class TestCurrentConsistency(unittest.TestCase):
         self.write('types.arxml', arxml(''))
         self.assertEqual(self.check().exit_code, 2)
         code, output = self.cli(str(self.root), str(self.root), '--no-report',
-                                '--check-consistency', '--exit-zero')
+                                '--check-consistency')
         self.assertEqual(code, 2)
         self.assertIn('INCOMPLETE', output)
         self.assertNotIn('No current-tree RTE/ARXML consistency findings.', output)
@@ -169,7 +191,7 @@ class TestCurrentConsistency(unittest.TestCase):
                          ['RUNNABLE_NOT_RESOLVED'])
         self.assertIn('NO_MATCHING_PORT_DATAELEMENT', [f['reason'] for f in check.findings])
         self.assertEqual(self.cli(str(self.root), str(self.root), '--no-report',
-                                 '--check-consistency', '--exit-zero')[0], 1)
+                                 '--check-consistency')[0], 1)
 
     def test_helper_mapping_is_scoped_and_has_a_reason(self):
         self.fixture('void helper(void) { Rte_Read_Speed_Value(); }\n'
@@ -389,7 +411,7 @@ rules:
 ''')
         code, output = self.cli(str(self.root), str(self.root), '--no-report',
                                 '--check-consistency', '--consistency-config', str(config),
-                                '--ignore-access-port-regex', '^Platform_', '--exit-zero')
+                                '--ignore-access-port-regex', '^Platform_')
         self.assertEqual(code, 0)
         self.assertIn('Consistency: PASS WITH EXCEPTIONS (exit: 0)', output)
 
@@ -417,12 +439,12 @@ rules:
         self.assertIn('IGNORED coverage: 2 item(s)', output)
         self.assertIn('CURRENT: delivery.zip', output)
 
-    def test_scan_error_with_ignored_coverage_cannot_be_suppressed_by_exit_zero(self):
+    def test_scan_error_with_ignored_coverage_exits_two(self):
         self.fixture('void Ctrl_Step(void) { Rte_Call_Service_Run(); }')
         self.write('Broken.arxml', '<AUTOSAR>')
-        self.assertEqual(self.cli('--check-current', str(self.root), '--exit-zero')[0], 2)
+        self.assertEqual(self.cli('--check-current', str(self.root))[0], 2)
         self.assertEqual(self.cli(str(self.root), str(self.root), '--no-report',
-                                 '--check-consistency', '--exit-zero')[0], 2)
+                                 '--check-consistency')[0], 2)
 
     def test_new_coverage_reason_defaults_to_non_gating_unchecked(self):
         self.fixture()

@@ -83,13 +83,12 @@ Hai pass đều dùng `linediff.hunks`, với patience anchor và exact gap matc
 1. **Truth:** compare normalized shadow, giữ literal và indentation có ý nghĩa của Python/YAML. Khác biệt còn lại là real.
 2. **Display:** diff raw line. Hunk không real nhận single-rule kind, hoặc `mixed` khi cần nhiều rule.
 
-Hunk kind gồm `real`, `moved`, `comment`, `rename`, `assumed-rename`, `uuid`, `timestamp`, `sw-version`, `description`, `whitespace`, `mixed`.
+Hunk kind gồm `real`, `moved`, `comment`, `rename`, `uuid`, `timestamp`, `sw-version`, `description`, `whitespace`, `mixed`.
 
 Generated rename cần mapping một-một đã verify; function callee cần cùng generated checksum root. Reorder luôn là real change vì dependency theo tên biến không chứng minh được sự vắng mặt của volatile, pointer alias và macro alias. Nhãn moved vẫn hỗ trợ xem diff.
 
 User rule trong `userrules.py` có guard: pattern khớp chuỗi rỗng bị bỏ qua, và theo từng file, rule làm đổi số dòng hoặc viết lại hơn một nửa ký tự non-whitespace (file có ít nhất 3 dòng không trống) sẽ không được áp dụng và để lại note. File đó vẫn là real change.
 
-`--skip-var-renames` chủ động nới điều kiện chứng minh rename. Hunk dùng `assumed-rename`; mọi output phải ghi rõ đã bật option.
 
 ## Consistency
 
@@ -97,7 +96,7 @@ User rule trong `userrules.py` có guard: pattern khớp chuỗi rỗng bị b�
 
 CURRENT policy cũng check package interface NVM/DEM đã cấu hình qua server-call-point của runnable và required-port reference, cùng lời gọi function trực tiếp bị cấm trong thân C. Cả chín rule finding dùng chung severity trong `rules` của YAML/JSON. Lỗi scan và input luôn chặn. Package policy kiểm tra vị trí package của interface. `CurrentTreeCheck` cung cấp riêng cho CLI và Code Check các mục giới hạn coverage, mục bị loại theo regex, finding bị skip, ngoại lệ theo phạm vi và mục chưa kiểm tra. Verdict và exit code dựa trên finding và quy tắc coverage hiện hành.
 
-`qtviewer/codecheck.py` sở hữu input Code Check, filter kết quả, tra cứu evidence/source và policy coverage. `CodeCheckWorker` trong `qtviewer/worker.py` đọc cùng config và gọi `current_tree_check` trên background thread. ZIP được giữ để tra cứu source và dọn sau khi worker kết thúc. Compare và Code Check giữ state riêng; đổi view không rescan hay thay đổi kết quả. `MainWindow` có một workspace: `QStackedWidget` (trang Compare: banner và `DiffPane`; trang Code Check: verdict, findings, coverage) chuyển bằng `view_tabs` và menu **Xem**, cùng sáu `QDockWidget` (`files_dock`, `changes_dock`, `advisories_dock`; `setup_dock`, `evidence_dock`, `fix_dock` từ `CodeCheckPage.panels()`). Mỗi view lưu `saveState(LAYOUT_VERSION)` riêng, khôi phục khi chuyển và giữ trong `layouts` của `window-state.json`; khi đang ghi ARXML, trang Compare, các dock của nó và các phần Code Check (`set_parts_enabled`) bị khóa. Đóng cửa sổ chờ worker hoàn tất trước khi dọn source. Tra cứu source dùng chung `DiffEditor`, `CodeHighlighter` và syntax/theme role với Compare; tô màu toàn file giữ lexical state qua nhiều dòng, gutter đánh dấu dòng finding.
+`qtviewer/codecheck.py` sở hữu input Code Check, filter kết quả, tra cứu evidence/source và policy coverage. `CodeCheckWorker` trong `qtviewer/worker.py` đọc cùng config và gọi `current_tree_check` trên background thread. ZIP được giữ để tra cứu source và dọn sau khi worker kết thúc. Compare và Code Check giữ state riêng; đổi view không rescan hay thay đổi kết quả. `MainWindow` có một workspace: `QStackedWidget` (trang Compare: banner và `DiffPane`; trang Code Check: verdict, findings, coverage) chuyển bằng `view_tabs` và menu **Xem**, cùng năm `QDockWidget` (`files_dock`, `changes_dock`; `setup_dock`, `evidence_dock`, `fix_dock` từ `CodeCheckPage.panels()`). Mỗi view lưu `saveState(LAYOUT_VERSION)` riêng, khôi phục khi chuyển và giữ trong `layouts` của `window-state.json`; khi đang ghi ARXML, trang Compare, các dock của nó và các phần Code Check (`set_parts_enabled`) bị khóa. Đóng cửa sổ chờ worker hoàn tất trước khi dọn source. Tra cứu source dùng chung `DiffEditor`, `CodeHighlighter` và syntax/theme role với Compare; tô màu toàn file giữ lexical state qua nhiều dòng, gutter đánh dấu dòng finding.
 
 `--check-current` bỏ qua diff/HTML và check một source. `CurrentTreeCheck` sở hữu consistency status/exit code; `main._exit_code` kết hợp với comparison result:
 
@@ -108,7 +107,7 @@ CURRENT policy cũng check package interface NVM/DEM đã cấu hình qua server
 | Lỗi input/scan/parse/output hoặc thiếu input bắt buộc | 2 |
 | Coverage chưa kiểm tra được | Báo `INCOMPLETE` và giữ nguyên exit code |
 
-`--exit-zero` chỉ bỏ qua failure do file difference. Check giữ full runnable/SWC identity, SYMBOL/prefix và access reference; orphan match theo runnable. YAML hỗ trợ setting cũ; JSON thêm mapping/ngoại lệ có scope. Xem [Hướng dẫn sử dụng](usage.md#consistency-check) về policy và giới hạn coverage.
+Check giữ full runnable/SWC identity, SYMBOL/prefix và access reference; orphan match theo runnable. YAML hỗ trợ setting cũ; JSON thêm mapping/ngoại lệ có scope. Xem [Hướng dẫn sử dụng](usage.md#consistency-check) về policy và giới hạn coverage.
 
 `c_syntax.scan_calls` cung cấp danh sách call cho CURRENT check và RTE summary của Compare. Nó loại khai báo, định nghĩa, literal và member-pointer call, nhưng giữ call chưa rõ ownership để báo coverage. Nó không expand macro hay resolve conditional compilation. Tên implicit S/R API phải khớp tên khai báo hoặc generated symbol của runnable đã resolve; chỉ trùng hậu tố port/data là chưa đủ.
 

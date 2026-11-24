@@ -15,8 +15,8 @@ def defaults():
         'schema_version': 1,
         'appearance': {'language': 'en', 'theme': theme.LIGHT},
         'display': {'comment': True, 'unimportant': True, 'hide_identical': False},
-        'compare': {'exclude': [], 'arxml_only': False, 'skip_var_renames': False,
-                    'custom_rules': [], 'check_consistency': False, 'exit_zero': False},
+        'compare': {'exclude': [], 'arxml_only': False,
+                    'custom_rules': [], 'check_consistency': False},
         'code_check': {'exclude': [], 'ignore_regex': '',
                        'policy': consistency.load_checker_config(None)},
         'report': {'theme': theme.DARK, 'enabled': True, 'max_diff_lines': 0},
@@ -35,21 +35,40 @@ def settings_path():
     return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'codegen-studio' / 'settings.yaml'
 
 
-def _merge(base, supplied, location='config'):
+# Settings that existed in an earlier release and were removed on purpose. An
+# old file that still carries one loads with a warning and the key is dropped
+# (the next save no longer writes it); any OTHER unknown key is still an error,
+# so a typo never passes silently.
+_REMOVED_KEYS = {
+    ('compare', 'skip_var_renames'): 'the variable-rename quick check was removed',
+    ('compare', 'exit_zero'): 'exit-zero mode was removed; exit codes are always 0/1/2',
+}
+
+
+def _merge(base, supplied, location='config', warnings=None):
     if not isinstance(supplied, dict):
         raise ValueError('{} must be an object'.format(location))
     for key, value in supplied.items():
         if key not in base:
-            raise ValueError('unknown setting: {}.{}'.format(location, key))
+            section = tuple(location.split('.')[1:]) + (key,)
+            reason = _REMOVED_KEYS.get(section)
+            if reason is None:
+                raise ValueError('unknown setting: {}.{}'.format(location, key))
+            if warnings is not None:
+                warnings.append('setting {} is ignored: {}'.format('.'.join(section), reason))
+            continue
         if isinstance(base[key], dict):
-            _merge(base[key], value, '{}.{}'.format(location, key))
+            _merge(base[key], value, '{}.{}'.format(location, key), warnings)
         else:
             base[key] = value
 
 
-def validate(supplied):
+def validate(supplied, warnings=None):
+    """Settings merged over the defaults, or ``ValueError``. A removed legacy
+    key is dropped; when ``warnings`` is a list, one message per dropped key
+    is appended to it."""
     config = defaults()
-    _merge(config, supplied)
+    _merge(config, supplied, warnings=warnings)
     if type(config['schema_version']) is not int or config['schema_version'] != 1:
         raise ValueError('unsupported schema_version')
     if config['appearance']['language'] not in ('en', 'vi'):
@@ -58,7 +77,7 @@ def validate(supplied):
         if config[section]['theme'] not in theme.THEMES:
             raise ValueError('{}.theme is invalid'.format(section))
     for section, keys in (('display', ('comment', 'unimportant', 'hide_identical')),
-                          ('compare', ('arxml_only', 'skip_var_renames', 'check_consistency', 'exit_zero')),
+                          ('compare', ('arxml_only', 'check_consistency')),
                           ('report', ('enabled',))):
         for key in keys:
             if type(config[section][key]) is not bool:
@@ -135,9 +154,9 @@ def parse_yaml(raw):
     return supplied
 
 
-def load(path):
+def load(path, warnings=None):
     supplied = parse_yaml(Path(path).read_text(encoding='utf-8'))
-    return validate(supplied)
+    return validate(supplied, warnings)
 
 
 def save(path, config):

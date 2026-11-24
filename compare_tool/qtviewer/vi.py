@@ -46,9 +46,7 @@ VI = {
     'DEM package': 'Package DEM',
     'Forbidden function': 'Hàm bị cấm',
     'ARXML only': 'Chỉ ARXML',
-    'Skip variable renames': 'Bỏ qua đổi tên biến',
     'Check consistency': 'Kiểm tra consistency',
-    'Exit zero': 'Thoát mã 0',
     'Enable HTML report': 'Bật HTML report',
     'Max diff lines': 'Số dòng diff tối đa',
     'Wait for the current task to finish.': 'Hãy chờ tác vụ hiện tại hoàn tất.',
@@ -116,7 +114,6 @@ VI = {
     'Status': 'Trạng thái',
     'Files': 'Cây file',
     'Quick changes': 'Thay đổi chính',
-    'Regeneration advisories': 'Lưu ý regeneration',
     'Evidence': 'Bằng chứng',
     'Reset layout': 'Khôi phục bố cục',
     "Put this view's panels back where they start.": 'Đưa các panel của view này về vị trí ban đầu.',
@@ -188,8 +185,6 @@ VI = {
     'Software components': 'Software Component',
     'RTE access points': 'RTE access point',
     'A2L variables': 'Biến A2L',
-    '{} heads-up': '{} lưu ý',
-    '{} heads-ups': '{} lưu ý',
     '{} and {}': '{} và {}',
     '{} changed but the generated C did not': '{} thay đổi nhưng generated C giữ nguyên',
     'gained an RTE access while a peer model stayed identical -- review dependencies and generation records; regeneration need is unproven':
@@ -236,7 +231,6 @@ VI = {
         '‼ QUÉT THẤT BẠI — không có kết quả. Các file có thể đã thay đổi: {}',
     '⚠ COMPARE INCOMPLETE — {} path(s) NOT compared (treat as potentially changed): {}':
         '⚠ SO SÁNH CHƯA HOÀN TẤT — {} đường dẫn NOT compared, có thể đã thay đổi: {}',
-    ' — QUICK CHECK: variable renames skipped': ' — QUICK CHECK: bỏ qua đổi tên biến',
     'Compare two folders': 'So sánh hai thư mục',
     'BASELINE is the previous generation, CURRENT is the one being reviewed. Either can be a folder or a .zip.':
         'BASELINE là bản code generation trước đó. CURRENT là bản đang review. Mỗi bên có thể là thư mục hoặc file ZIP.',

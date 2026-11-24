@@ -13,9 +13,9 @@ from compare_tool import config as app_config
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 try:
     from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtWidgets import QApplication, QStackedWidget
+    from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QStackedWidget
 
-    from compare_tool.qtviewer.app import MainWindow, apply_theme
+    from compare_tool.qtviewer.app import LAYOUT_VERSION, MainWindow, apply_theme
     from compare_tool.qtviewer.settings import YamlSettings
     from compare_tool.qtviewer.shell import STATE_FILE, WindowState
     HAVE_QT = True
@@ -83,12 +83,12 @@ class TestWorkspaceDocks(unittest.TestCase):
 
     def test_each_view_brings_its_own_panels(self):
         win = self.demo()
-        self.assertEqual(_shown(win.docks), ['filesDock', 'changesDock', 'advisoriesDock'])
+        self.assertEqual(_shown(win.docks), ['filesDock', 'changesDock'])
         win._show_workspace(1)
         self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock', 'fixDock'])
         self.assertTrue(win.code_check.run_button.isVisible())
         win._show_workspace(0)
-        self.assertEqual(_shown(win.docks), ['filesDock', 'changesDock', 'advisoriesDock'])
+        self.assertEqual(_shown(win.docks), ['filesDock', 'changesDock'])
 
     def test_a_view_keeps_the_layout_the_reviewer_left_it_in(self):
         win = self.demo()
@@ -97,7 +97,7 @@ class TestWorkspaceDocks(unittest.TestCase):
         win._show_workspace(1)
         win.fix_dock.close()
         win._show_workspace(0)
-        self.assertEqual(_shown(win.docks), ['filesDock', 'advisoriesDock', 'evidenceDock'])
+        self.assertEqual(_shown(win.docks), ['filesDock', 'evidenceDock'])
         win._show_workspace(1)
         self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock'])
         win.act_reset_layout.trigger()
@@ -129,11 +129,10 @@ class TestWorkspaceDocks(unittest.TestCase):
             self.assertIn(dock.toggleViewAction(), actions)
         self.assertIn(win.act_reset_layout, actions)
         self.assertEqual([d.windowTitle() for d in win.docks],
-                         ['Files', 'Quick changes', 'Regeneration advisories',
+                         ['Files', 'Quick changes',
                           'Check setup', 'Evidence', 'Suggested fix'])
         win._choose_language('vi')
         self.assertEqual(win.files_dock.windowTitle(), 'Cây file')
-        self.assertEqual(win.advisories_dock.windowTitle(), 'Lưu ý regeneration')
 
     def test_the_files_panel_keeps_the_compare_rules_under_its_tree(self):
         win = self.demo()
@@ -142,21 +141,14 @@ class TestWorkspaceDocks(unittest.TestCase):
         tree_bottom = win.tree.mapTo(win, QPoint(0, win.tree.height())).y()
         self.assertLessEqual(tree_bottom, win.compare_toolbar.mapTo(win, QPoint(0, 0)).y())
 
-    def test_advisories_carry_their_count_and_leave_when_empty(self):
+    def test_compare_has_no_advisories_dock(self):
+        # the demo raises advisories (the HTML report and terminal keep them),
+        # but the viewer no longer shows a panel for them
+        from compare_tool.report import consistency_advisories
         win = self.demo()
-        self.assertTrue(win.advisories_dock.isVisible())
-        self.assertIn('2 heads-ups', win.advisories_dock.windowTitle())
-        win._show_advisories([('Ctrl', 'gained an RTE access')])
-        self.assertIn('1 heads-up', win.advisories_dock.windowTitle())
-        self.assertNotIn('heads-ups', win.advisories_dock.windowTitle())
-        win._show_advisories(())
-        self.assertFalse(win.advisories_dock.isVisible())
-        self.assertEqual(win.advisories_dock.windowTitle(), 'Regeneration advisories')
-        # a closed advisories panel stays closed while it still has advisories
-        win._show_advisories([('Ctrl', 'x')])
-        win.advisories_dock.close()
-        win._show_advisories([('Ctrl', 'x'), ('Pedal', 'y')])
-        self.assertFalse(win.advisories_dock.isVisible())
+        self.assertTrue(consistency_advisories(win._raw_results))
+        self.assertFalse(hasattr(win, 'advisories_dock'))
+        self.assertIsNone(win.findChild(QDockWidget, 'advisoriesDock'))
 
     def test_layouts_survive_a_restart_per_view(self):
         first = self.demo()
@@ -167,9 +159,27 @@ class TestWorkspaceDocks(unittest.TestCase):
         state = WindowState(self.path.parent / STATE_FILE)
         self.assertEqual(set(state.layouts), {'compare', 'check'})
         second = self.demo()
-        self.assertEqual(_shown(second.docks), ['filesDock', 'advisoriesDock'])
+        self.assertEqual(_shown(second.docks), ['filesDock'])
         second._show_workspace(1)
         self.assertEqual(_shown(second.docks), ['checkSetupDock', 'fixDock'])
+
+    def test_a_layout_saved_before_the_advisories_dock_went_is_discarded(self):
+        # a release-4 layout: Compare docks incl. the removed advisories dock,
+        # with Files closed. Saved under the old version, it must not be
+        # restored half-way; the view starts from its default layout instead.
+        old = QMainWindow()
+        self.addCleanup(old.close)
+        for key in ('filesDock', 'changesDock', 'advisoriesDock'):
+            panel = QDockWidget()
+            panel.setObjectName(key)
+            old.addDockWidget(Qt.LeftDockWidgetArea, panel)
+            panel.setVisible(key != 'filesDock')
+        self.assertNotEqual(LAYOUT_VERSION, 1)
+        state = WindowState(self.path.parent / STATE_FILE)
+        state.layouts = {'compare': bytes(old.saveState(1))}
+        state.save()
+        win = self.demo()
+        self.assertEqual(_shown(win.docks), ['filesDock', 'changesDock'])
 
     def test_an_arxml_write_disables_the_compare_panels(self):
         win = self.window(settings=Mock(value=lambda _key, default: default))

@@ -75,7 +75,7 @@ class TestLogicHardening(unittest.TestCase):
             self.assertTrue(all(r['binary'] for r in results.values()))
             self.assertEqual(results['b.bin']['move_status'], 'identical')
 
-    def test_render_error_is_fatal_even_with_exit_zero(self):
+    def test_render_error_is_fatal(self):
         with tempfile.TemporaryDirectory() as tmp:
             old, new = Path(tmp, 'old'), Path(tmp, 'new')
             old.mkdir()
@@ -85,7 +85,7 @@ class TestLogicHardening(unittest.TestCase):
             out, machine = Path(tmp, 'out.html'), Path(tmp, 'out.json')
             with mock.patch.object(report, 'read_text', side_effect=OSError('locked')), \
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                code = main([str(old), str(new), '--report', str(out), '--exit-zero',
+                code = main([str(old), str(new), '--report', str(out),
                              '--json', str(machine)])
             self.assertEqual(code, 2)
             self.assertIn('REPORT INCOMPLETE', out.read_text(encoding='utf-8'))

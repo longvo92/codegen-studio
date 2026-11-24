@@ -44,10 +44,13 @@ class YamlSettings:
     def __init__(self, path=None, *, recovering=False):
         self.path = app_config.settings_path() if path is None else path
         self.recovering = recovering
+        # removed legacy keys dropped while loading; the window shows them
+        self.warnings = []
         if recovering:
             self.config = app_config.defaults()
         else:
-            self.config = app_config.load(self.path) if self.path.exists() else self._migrate()
+            self.config = (app_config.load(self.path, self.warnings) if self.path.exists()
+                           else self._migrate())
         self._pending = None
 
     def _migrate(self):
@@ -286,11 +289,9 @@ class SettingsDialog(QDialog):
         compare_layout.addWidget(QLabel(tr('Compare exclusions')))
         compare_layout.addWidget(self.compare_exclude)
         self.arxml_only = QCheckBox(tr('ARXML only'))
-        self.skip_renames = QCheckBox(tr('Skip variable renames'))
         self.check_consistency = QCheckBox(tr('Check consistency'))
-        self.exit_zero = QCheckBox(tr('Exit zero'))
-        for key, widget in (('arxml_only', self.arxml_only), ('skip_var_renames', self.skip_renames),
-                            ('check_consistency', self.check_consistency), ('exit_zero', self.exit_zero)):
+        for key, widget in (('arxml_only', self.arxml_only),
+                            ('check_consistency', self.check_consistency)):
             widget.setChecked(self._config['compare'][key])
             compare_layout.addWidget(widget)
         self.rules = QPlainTextEdit(json.dumps(self._config['compare']['custom_rules'], indent=2))
@@ -374,8 +375,8 @@ class SettingsDialog(QDialog):
         value = deepcopy(self._config)
         value['appearance'].update(language=self.language.currentData(), theme=self.theme.currentData())
         value['compare'].update(exclude=[x.strip() for x in self.compare_exclude.toPlainText().splitlines() if x.strip()],
-                                arxml_only=self.arxml_only.isChecked(), skip_var_renames=self.skip_renames.isChecked(),
-                                check_consistency=self.check_consistency.isChecked(), exit_zero=self.exit_zero.isChecked(),
+                                arxml_only=self.arxml_only.isChecked(),
+                                check_consistency=self.check_consistency.isChecked(),
                                 custom_rules=json.loads(self.rules.toPlainText()))
         value['code_check']['policy'] = self.policy_editor.policy()
         value['repair'].update(codegen_root=self.codegen_root.text().strip(),
@@ -389,8 +390,8 @@ class SettingsDialog(QDialog):
         self.language.setCurrentIndex(self.language.findData(value['appearance']['language']))
         self.theme.setCurrentIndex(self.theme.findData(value['appearance']['theme']))
         self.compare_exclude.setPlainText('\n'.join(value['compare']['exclude']))
-        for key, widget in (('arxml_only', self.arxml_only), ('skip_var_renames', self.skip_renames),
-                            ('check_consistency', self.check_consistency), ('exit_zero', self.exit_zero)):
+        for key, widget in (('arxml_only', self.arxml_only),
+                            ('check_consistency', self.check_consistency)):
             widget.setChecked(value['compare'][key])
         self.rules.setPlainText(json.dumps(value['compare']['custom_rules'], indent=2))
         self.policy.clear()
@@ -405,8 +406,11 @@ class SettingsDialog(QDialog):
         path, _ = QFileDialog.getOpenFileName(self, self._text('Import Config…'), '', 'YAML (*.yaml *.yml)')
         if path:
             try:
-                self._load_fields(app_config.load(path))
+                warnings = []
+                self._load_fields(app_config.load(path, warnings))
                 self._replaced_config = True
+                if warnings:
+                    QMessageBox.information(self, self._text('Settings'), '\n'.join(warnings))
             except (OSError, UnicodeError, ValueError) as exc:
                 QMessageBox.warning(self, self._text('Settings'), str(exc))
 

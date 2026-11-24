@@ -34,7 +34,6 @@ h1 { font-size: 20px; } h2 { font-size: 15px; margin: 28px 0 6px; color: var(--f
 .errbox div { padding: 1px 0; }
 .errbox code { background: var(--err-code-bg); color: var(--err-fg); }
 .hint { color: var(--fg-faint); font-size: 11px; margin: -14px 0 18px; }
-.qcnote { color: var(--fg-faint); font-size: 11px; margin: 26px 0 6px; }
 body.hide-real .sec-real, body.hide-ign .sec-ign, body.hide-add .sec-add,
 body.hide-del .sec-del { display: none; }
 ul.files { margin: 4px 0 14px; padding-left: 22px; font-size: 13px; }

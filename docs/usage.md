@@ -40,8 +40,7 @@ Two input paths select CLI comparison; without both paths, the tool opens the vi
 | `--current-name NAME` | Set the CURRENT display label; same behavior as `--baseline-name`. |
 | `--theme dark\|light` | Override the initial theme. The viewer uses its saved theme or Light on first launch. CLI HTML defaults to Dark. |
 | `--max-diff-lines N` | Cap the embedded full HTML diff at about N lines per file. Default: `0` (unlimited). Truncation is marked; comparison, verdicts, counts and machine exports remain complete. |
-| `--exit-zero` | Return `0` for file differences so CI can collect reports without failing on changes. Enabled consistency failures still return `1`, and input, scan or output errors return `2`. |
-| `--no-arxml-only`, `--no-skip-var-renames`, `--no-check-consistency`, `--no-exit-zero` | Turn off the corresponding YAML setting for this run. |
+| `--no-arxml-only`, `--no-check-consistency` | Turn off the corresponding YAML setting for this run. |
 
 #### CURRENT consistency
 
@@ -59,7 +58,6 @@ These flags control CLI checks. The viewer offers the same checker in **Code Che
 | Flag | Use and defaults |
 |---|---|
 | `--rules RULES.json` | Add project noise patterns to built-in rules for CLI/viewer. Guarded against over-broad patterns. No custom rules by default; see [Custom noise rules](#custom-noise-rules) for the file format. |
-| `--skip-var-renames` | Unsafe C/C++ rename quick check; off by default. Can hide real rewiring and labels folded hunks as Assumed rename. Do not use it to sign off a review; see [noise limits](#what-counts-as-noise). |
 | `-h`, `--help` | Print CLI syntax/options and exit; no inputs needed. |
 | `--version` | Print only the tool version and exit; no inputs needed. |
 
@@ -69,7 +67,7 @@ These flags control CLI checks. The viewer offers the same checker in **Code Che
 - `--baseline-rev` / `--current-rev` need `old_dir` / `new_dir` to be folders inside a Git repository. They cannot be combined with ZIP inputs or `--check-current`; errors exit 2.
 - `--no-report` requires both inputs and cannot run with `--qt` / `--viewer`. Use report/export flags in CLI comparisons; the viewer exports HTML through its own Export action.
 - `--consistency-config` and `--ignore-access-port-regex` require `--check-consistency` or `--check-current`. Configure viewer checks in **Code Check**. The CLI check requires generated C files and is incompatible with `--arxml-only`.
-- `--check-current` takes its input from PATH, not positional arguments. It accepts `--exclude`, `--current-name` and consistency options; `--no-report` / `--check-consistency` are redundant. Comparison/report options are rejected; `--json` / `--sarif` are accepted. `--exit-zero` does not suppress its failures.
+- `--check-current` takes its input from PATH, not positional arguments. It accepts `--exclude`, `--current-name` and consistency options; `--no-report` / `--check-consistency` are redundant. Comparison/report options are rejected; `--json` / `--sarif` are accepted.
 
 ### Examples
 
@@ -82,7 +80,7 @@ python -m compare_tool baseline current --report report.html --baseline-name "bu
 Export machine results without HTML, excluding temporary files:
 
 ```bash
-python -m compare_tool baseline current --no-report --exclude "*.tmp" --exclude "cache/*" --json result.json --sarif result.sarif --exit-zero
+python -m compare_tool baseline current --no-report --exclude "*.tmp" --exclude "cache/*" --json result.json --sarif result.sarif
 ```
 
 Review only the AUTOSAR/calibration surface:
@@ -103,17 +101,17 @@ Compare the last two commits of a generated folder without checking anything out
 python -m compare_tool out/gen out/gen --baseline-rev HEAD~1 --json result.json
 ```
 
-Gate CURRENT consistency failures while allowing ordinary file differences:
+Gate on CURRENT consistency only, without a baseline (file differences cannot fail the run):
 
 ```bash
-python -m compare_tool baseline current --no-report --check-consistency --exit-zero
+python -m compare_tool --check-current current
 ```
 
 ## Portable settings
 
 The viewer saves reusable settings to YAML in the user config directory (`%APPDATA%\CodeGenStudio\settings.yaml` on Windows; the XDG config directory on Linux; `~/Library/Application Support/CodeGenStudio/settings.yaml` on macOS). Open **Settings** to import/export a complete config, including Code Check policy and custom noise rules. Code Check's scope fields are edited in its workspace; use **Save scope as default** before exporting to include current scope changes. Import edits a draft; **Save** applies it and **Cancel** discards it. Source paths and results are not included. Window size and **Recent sources** are kept apart in `window-state.json` beside `settings.yaml`, so an exported config never carries local paths; deleting that file only resets the window. Start from [this example](../examples/app-settings.yaml) if editing by hand.
 
-CLI uses its existing defaults unless `--config settings.yaml` is supplied. Explicit flags override the file. `--export-config output.yaml` writes resolved settings without scanning. Use `--no-arxml-only`, `--no-skip-var-renames`, `--no-check-consistency`, `--no-exit-zero` or `--clear-exclude` to override enabled settings. Python installations need the `config` extra for YAML; EXE and zipapp bundle it.
+CLI uses its existing defaults unless `--config settings.yaml` is supplied. Explicit flags override the file. `--export-config output.yaml` writes resolved settings without scanning. Use `--no-arxml-only`, `--no-check-consistency` or `--clear-exclude` to override enabled settings. A file from an older release that still has `compare.skip_var_renames` or `compare.exit_zero` loads with a warning (stderr, or the viewer banner) and the key is ignored; the next save drops it. Any other unknown key is an error. Python installations need the `config` extra for YAML; EXE and zipapp bundle it.
 
 ## Side-by-side viewer
 
@@ -170,7 +168,7 @@ Open folders, Git compare and Export report are in the **File** menu only. The *
 
 Compare and Code Check share one window. The switch under the menu bar (or **View**, `Ctrl+1` / `Ctrl+2`) brings a view to the front:
 
-- **Compare**: the diff, with the **Files**, **Quick changes** and **Regeneration advisories** panels.
+- **Compare**: the diff, with the **Files** and **Quick changes** panels. Regeneration advisories are in the HTML report and the terminal output.
 - **Code Check**: the findings, with the **Check setup**, **Evidence** and **Suggested fix** panels.
 
 Every panel can be closed, moved, floated or tabbed, and **View** shows or hides any of them in either view, for example **Evidence** beside the diff. Each view remembers its own layout, also for the next launch; **View → Reset layout** restores the current view's default.
@@ -242,7 +240,7 @@ zipapp install `lxml>=5.3,<7` into the Python environment running it.
 
 ## What counts as noise
 
-Statement reorders are reported as real changes, including apparently independent scalar assignments. C line continuations affect execution and are preserved conservatively. If source content cannot be rendered, the partial HTML carries a REPORT INCOMPLETE banner and the CLI exits 2 even with `--exit-zero`; the viewer reports an incomplete export.
+Statement reorders are reported as real changes, including apparently independent scalar assignments. C line continuations affect execution and are preserved conservatively. If source content cannot be rendered, the partial HTML carries a REPORT INCOMPLETE banner and the CLI exits 2; the viewer reports an incomplete export.
 
 A rule must explain the whole difference; anything left remains real.
 
@@ -255,8 +253,6 @@ A rule must explain the whole difference; anything left remains real.
 | Whitespace | Layout outside literals, line endings and BOM; Python/YAML indentation stays significant |
 
 Literal contents, control flow, calls, indirect writes and uncertain renames remain real changes. Matching C functions, ARXML objects and A2L blocks may be shown as moved. Confident Added/Deleted file pairs may share one diff; their original verdicts and exit codes remain.
-
-`--skip-var-renames` can hide real rewiring such as `output = speed` becoming `output = torque`. Use it only for a quick sweep; outputs identify when it was enabled.
 
 ## Custom noise rules
 
@@ -306,7 +302,7 @@ python -m compare_tool baseline current --no-report --check-consistency
 
 `NOT CHECKED` means coverage was skipped, zero RTE calls were checked against ARXML, and there are no findings.
 
-Remaining `UNCHECKED` items report `INCOMPLETE` without changing the exit code. Comparison differences also affect exit status. `--exit-zero` suppresses only those differences. Remove `--consistency-policy` and its value from older CLI commands.
+Remaining `UNCHECKED` items report `INCOMPLETE` without changing the exit code. Comparison differences also affect exit status; use `--check-current` to gate on consistency alone. Remove `--consistency-policy` and its value from older CLI commands.
 
 CURRENT findings appear in the terminal and Code Check, and can be exported for a delivery record with `--json` / `--sarif`, from `--check-current` or a comparison with `--check-consistency`. They are not in the HTML report.
 

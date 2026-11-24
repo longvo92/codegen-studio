@@ -7,9 +7,10 @@
 #     the previous commit (HEAD~1). Checked out with `git worktree add`, so no
 #     extra artifact or snapshot has to be stored anywhere.
 #   - NEW: the current working tree (the regenerated code, already committed).
-#   - The tool runs with --exit-zero: codegen changing is normal here, so the
-#     pipeline does not fail on it. The report is what the reviewer reads
-#     (summary + ARXML interfaces added/removed).
+#   - Exit code 1 (real changes) is accepted: codegen changing is normal
+#     here, so the pipeline does not fail on it. Exit code 2 (an error or an
+#     incomplete compare) still fails the step. The report is what the
+#     reviewer reads (summary + ARXML interfaces added/removed).
 #   - The report is then:
 #       1. published as build artifact `codegen`, together with the code;
 #       2. on CI builds (not PRs) committed back into the repo with [skip ci].
@@ -86,15 +87,16 @@ steps:
 
   # Diff, and write the report straight into the codegen folder
   - bash: |
-      set -e
+      rc=0
       python3 -m compare_tool \
         "$(OLD_DIR)/${{ parameters.codegenPath }}" \
         "$(CODE_DIR)/${{ parameters.codegenPath }}" \
         --report "$(CODE_DIR)/${{ parameters.codegenPath }}/compare_report.html" \
         --baseline-name "$(BASE_NAME)" \
         --current-name "build $(Build.BuildNumber)" \
-        --exclude compare_report.html \
-        --exit-zero
+        --exclude compare_report.html || rc=$?
+      # 0 clean, 1 real changes (expected here), 2 error/incomplete (fail)
+      if [ "$rc" -ge 2 ]; then exit "$rc"; fi
     displayName: 'Diff old vs new codegen'
     env:
       PYTHONPATH: $(TOOL_DIR)
