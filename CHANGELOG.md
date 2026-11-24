@@ -19,7 +19,7 @@ If you script this tool:
 | `--check-consistency --exit-zero` | `--check-current CURRENT` |
 | `--skip-var-renames`, `--no-skip-var-renames`, `--no-exit-zero` | Remove the flag; argparse rejects it (exit `2`). |
 | `settings.yaml` with `compare.skip_var_renames` / `compare.exit_zero` | Still loads, with a warning; the key is ignored and dropped on the next save. |
-| JSON `settings.skip_var_renames`, `settings.exit_zero`, top-level `quick_check` | No longer written. |
+| JSON `settings.skip_var_renames`, `settings.exit_zero`, top-level `quick_check` | No longer written; the schema stays `1`, so read them as optional. |
 
 ## [4.0.0] — 2026-11-19
 

@@ -118,8 +118,14 @@ class MainWindow(AppShell):
         except (OSError, UnicodeError, ValueError) as exc:
             self._settings_error = str(exc)
             self._settings = YamlSettings(recovering=True)
+        # removed legacy keys dropped from the settings file in use. With a
+        # CLI --config the personal file is not in use (its warnings, and the
+        # CLI file's, are the launcher's: printed to stderr there).
+        self._settings_notice = ''
         if app_config is not None and isinstance(self._settings, YamlSettings):
             self._settings.config = deepcopy(app_config)
+        elif isinstance(self._settings, YamlSettings) and self._settings.warnings:
+            self._settings_notice = 'Settings: ' + '; '.join(self._settings.warnings)
         self._prefs = load_preferences(self._settings)
         self._text = Texts(self._prefs.language)
         self._init_shell(self._text, self._settings)
@@ -294,12 +300,8 @@ class MainWindow(AppShell):
             self._banner_message = 'Settings could not be loaded: ' + self._settings_error
             self.banner.setText(self._banner_message)
             self.banner.show()
-        elif isinstance(self._settings, YamlSettings) and self._settings.warnings:
-            # removed legacy keys: the settings still loaded, so this is a
-            # notice, not a failure -- but it is never silent
-            self._banner_message = 'Settings: ' + '; '.join(self._settings.warnings)
-            self.banner.setText(self._banner_message)
-            self.banner.show()
+        else:
+            self._show_settings_notice()
 
         self._build_toolbar(tree_box)
         self._build_menus()
@@ -398,6 +400,15 @@ class MainWindow(AppShell):
             self._layouts[self._view_index] = bytes(self.saveState(LAYOUT_VERSION))
         self.window_state.layouts = {VIEW_KEYS[i]: state for i, state in self._layouts.items()}
 
+    def _show_settings_notice(self):
+        """Removed legacy settings keys: the settings still loaded, so this is
+        a notice, not a failure -- but it is never silent, and a new scan
+        clearing the banner must not take it away before Settings is saved."""
+        if self._settings_notice:
+            self._banner_message = self._settings_notice
+            self.banner.setText(self._banner_message)
+            self.banner.show()
+
     def _update_title(self):
         title = APP_NAME + ' — ' + self._text(('Compare', 'Code Check')[self.views.currentIndex()])
         if not self.views.currentIndex() and self._compare_name is not None:
@@ -459,10 +470,12 @@ class MainWindow(AppShell):
                     previous = self._config
                     self._settings.config = updated
                     self._config = updated
-                    if self._settings_error:
+                    if self._settings_error or self._settings_notice:
                         self._banner_message = ''
                         self.banner.hide()
                     self._settings_error = ''
+                    # the save rewrote the file without the removed keys
+                    self._settings_notice = ''
                     self._apply_preferences(dialog.preferences())
                     if dialog._replaced_config:
                         self.code_check.excludes.setPlainText('\n'.join(updated['code_check']['exclude']))
@@ -1193,6 +1206,7 @@ class MainWindow(AppShell):
         self._remember_current_sources()
         self.banner.setVisible(False)
         self._banner_message = ''
+        self._show_settings_notice()
         self.tree.clear()
         self.summary.set_results({})
         self.diff.clear()

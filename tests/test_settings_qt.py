@@ -108,6 +108,18 @@ class TestSettings(unittest.TestCase):
         self.addCleanup(win.close)
         self.assertFalse(win.banner.isHidden())
         self.assertIn('compare.exit_zero is ignored', win.banner.text())
+        # a launch with two folders starts a scan, which resets the banner;
+        # the notice must survive it
+        demo = Path(__file__).parent / 'fixtures' / 'demo'
+        scanning = MainWindow(str(demo / 'old'), str(demo / 'new'),
+                              settings=YamlSettings(path))
+        self.addCleanup(scanning.close)
+        self.assertFalse(scanning.banner.isHidden())
+        self.assertIn('compare.exit_zero is ignored', scanning.banner.text())
+        # with a CLI --config the personal file is not in use: no notice
+        cli = MainWindow(settings=YamlSettings(path), app_config=app_config.defaults())
+        self.addCleanup(cli.close)
+        self.assertTrue(cli.banner.isHidden())
 
     def test_invalid_settings_fall_back_to_defaults(self):
         for key in Preferences._fields:
