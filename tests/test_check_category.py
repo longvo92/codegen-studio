@@ -76,6 +76,8 @@ class TestStatusAndCategory(unittest.TestCase):
                 self.assertEqual(check.status, 'PASS')
                 self.assertEqual(check.exit_code, 0)
                 self.assertTrue(evidence(check))
+        skipped = cases[2][1].skipped_findings
+        self.assertEqual({f['category'] for f in skipped}, {'codegen'})
 
     def test_every_finding_carries_its_category(self):
         self.fixture('void Ctrl_Step(void) { Rte_IRead_Ctrl_Step_Speed_Value(); '
@@ -125,6 +127,25 @@ class TestStatusAndCategory(unittest.TestCase):
         self.assertEqual(categories, {'current/NO_MATCHING_PORT_DATAELEMENT': 'codegen',
                                       'current/FORBIDDEN_FUNCTION': 'rule',
                                       'current/ORPHAN_ACCESS': 'codegen'})
+
+
+    def test_input_findings_are_typed_in_terminal_json_and_sarif(self):
+        self.fixture()
+        self.write('Broken.arxml', '<AUTOSAR>')
+        out_json, out_sarif = self.base / 'out.json', self.base / 'out.sarif'
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            code = main(['--check-current', str(self.root),
+                         '--json', str(out_json), '--sarif', str(out_sarif)])
+        self.assertEqual(code, 2)
+        self.assertRegex(output.getvalue(),
+                         r'\[FAIL\] CONSISTENCY_SCAN_ERROR Broken\.arxml \(input error\)')
+        block = json.loads(out_json.read_text(encoding='utf-8'))['current_check']
+        self.assertIn({'rule': 'CONSISTENCY_SCAN_ERROR', 'category': 'input'},
+                      [{'rule': f['rule'], 'category': f['category']} for f in block['findings']])
+        results = json.loads(out_sarif.read_text(encoding='utf-8'))['runs'][0]['results']
+        self.assertIn('input', [r['properties']['category'] for r in results
+                                if r['ruleId'] == 'current/CONSISTENCY_SCAN_ERROR'])
 
 
 if __name__ == '__main__':

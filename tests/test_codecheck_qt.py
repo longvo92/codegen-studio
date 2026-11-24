@@ -247,6 +247,9 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.page.search.setText('ACCESS_MODE_MISMATCH')
         self.assertEqual(self.page.findings.topLevelItemCount(), 1)
         self.assertIn('Rte_Write_Speed_Value', self.page.details.toPlainText())
+        # the same type wording as the terminal, never the raw category key
+        self.assertIn('Type: codegen error', self.page.details.toPlainText())
+        self.assertNotIn('Category:', self.page.details.toPlainText())
         self.assertEqual(self.page.source_preview._cur_rows, {0})
         self.assertEqual(self.page.source_preview._nos, ['1'])
         self.assertEqual(self.page.source_location.text(), 'Ctrl.c:1')
@@ -336,15 +339,14 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
                 self.assertIn('[IGNORED] UNSUPPORTED_RTE_API Ctrl.c:3 Rte_Send_Event_Value', output.getvalue())
                 self.assertNotIn('[UNCHECKED]', output.getvalue())
 
-    def test_policy_only_pass_stays_on_findings_and_keeps_the_setting(self):
+    def test_policy_only_pass_opens_coverage_and_shows_the_setting(self):
         self.page.ignore.setText('^Unused_')
         self.run_check()
         self.assertEqual(self.page.status.text(), 'PASS')
         self.assertIn('0 scoped exceptions', self.page.summary.text())
         self.assertIn('0 IGNORED', self.page.summary.text())
         self.assertIn('Applied settings', self.page.summary.text())
-        # a plain PASS: no status of its own, so no jump away from Findings
-        self.assertIsNot(self.page.tabs.currentWidget(), self.page.coverage)
+        self.assertIs(self.page.tabs.currentWidget(), self.page.coverage)
         self.assertIn('Ignored access regex: (?:^Unused_)', self.page.coverage.toPlainText())
 
     def test_example_yaml_and_optional_rte_call_regex_in_cli_and_code_check(self):

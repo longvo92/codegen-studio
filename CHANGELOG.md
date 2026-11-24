@@ -8,7 +8,7 @@ All notable changes to this project are documented here. Versions follow
 - **One exit-code convention for every mode:** `0` clean, `1` real changes (or a Code Check FAIL with `--check-consistency`), `2` errors or an incomplete scan.
 - `--exit-zero` and `--skip-var-renames` are removed from the CLI and Settings. Variable swaps the quick check used to fold are real changes again.
 - **Code Check results are `PASS`, `FAIL`, `INCOMPLETE` or `NOT CHECKED`.** `PASS WITH EXCEPTIONS` is gone: ignored items, scoped exceptions and skipped rules now give `PASS` (exit `0`, as before) and stay listed with their counts.
-- Every Code Check finding is a **codegen error** (C and ARXML disagree) or a **rule violation** (your policy). The terminal shows the type per finding; JSON and SARIF carry `category`.
+- Every Code Check rule finding is a **codegen error** (C and ARXML disagree) or a **rule violation** (your policy); read and input problems are typed `input`. The terminal shows the type per finding; JSON and SARIF carry `category`.
 - The viewer no longer has a **Regeneration advisories** panel; the HTML report and the terminal still list them. Saved panel layouts reset once.
 
 ### Upgrade notes
