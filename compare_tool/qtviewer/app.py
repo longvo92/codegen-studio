@@ -110,7 +110,7 @@ def _resolve_recent_git(entry):
 class MainWindow(AppShell):
     def __init__(self, old=None, new=None, exclude=None, arxml_only=None,
                  theme_name=None, user_rules=None, *, settings=None,
-                 temporary_root=None, app_config=None):
+                 temporary_root=None, app_config=None, config_warnings=()):
         super().__init__()
         self._settings_error = ''
         try:
@@ -118,14 +118,17 @@ class MainWindow(AppShell):
         except (OSError, UnicodeError, ValueError) as exc:
             self._settings_error = str(exc)
             self._settings = YamlSettings(recovering=True)
-        # removed legacy keys dropped from the settings file in use. With a
-        # CLI --config the personal file is not in use (its warnings, and the
-        # CLI file's, are the launcher's: printed to stderr there).
-        self._settings_notice = ''
+        # removed legacy keys dropped from the settings file in use: the CLI
+        # --config file's (``config_warnings``) when one was given, else the
+        # personal file's. The personal file's are moot under --config.
         if app_config is not None and isinstance(self._settings, YamlSettings):
             self._settings.config = deepcopy(app_config)
-        elif isinstance(self._settings, YamlSettings) and self._settings.warnings:
-            self._settings_notice = 'Settings: ' + '; '.join(self._settings.warnings)
+            warnings = list(config_warnings)
+        elif isinstance(self._settings, YamlSettings):
+            warnings = list(self._settings.warnings)
+        else:
+            warnings = []
+        self._settings_notice = 'Settings: ' + '; '.join(warnings) if warnings else ''
         self._prefs = load_preferences(self._settings)
         self._text = Texts(self._prefs.language)
         self._init_shell(self._text, self._settings)
@@ -1714,7 +1717,7 @@ def _taskbar_identity():
 
 def run_viewer(old=None, new=None, exclude=None, arxml_only=None,
                theme_name=None, user_rules=None, *, temporary_root=None,
-               app_config=None):
+               app_config=None, config_warnings=()):
     app = QApplication.instance()
     owns = app is None
     if owns:
@@ -1722,7 +1725,8 @@ def run_viewer(old=None, new=None, exclude=None, arxml_only=None,
         app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     win = MainWindow(old, new, exclude, arxml_only, theme_name, user_rules,
-                     temporary_root=temporary_root, app_config=app_config)
+                     temporary_root=temporary_root, app_config=app_config,
+                     config_warnings=config_warnings)
     app.setWindowIcon(app_icon())
     win.show()
     return app.exec() if owns else 0

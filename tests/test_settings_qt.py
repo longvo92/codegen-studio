@@ -121,6 +121,25 @@ class TestSettings(unittest.TestCase):
         self.addCleanup(cli.close)
         self.assertTrue(cli.banner.isHidden())
 
+    def test_cli_config_legacy_keys_reach_the_viewer_banner(self):
+        # the packaged viewer has no console: a --config warning printed to
+        # stderr alone would be invisible there
+        from compare_tool.main import main
+        legacy = Path(self.tmp.name) / 'team.yaml'
+        legacy.write_text('schema_version: 1\ncompare:\n  skip_var_renames: true\n',
+                          encoding='utf-8')
+        with mock.patch('compare_tool.qtviewer.run_viewer', return_value=0) as launch, \
+                mock.patch('sys.stderr'):
+            self.assertEqual(main(['--qt', '--config', str(legacy)]), 0)
+        self.assertEqual(len(launch.call_args.kwargs['config_warnings']), 1)
+        personal = Path(self.tmp.name) / 'personal.yaml'
+        app_config.save(personal, app_config.defaults())
+        win = MainWindow(*launch.call_args.args, **launch.call_args.kwargs,
+                         settings=YamlSettings(personal))
+        self.addCleanup(win.close)
+        self.assertFalse(win.banner.isHidden())
+        self.assertIn('compare.skip_var_renames is ignored', win.banner.text())
+
     def test_invalid_settings_fall_back_to_defaults(self):
         for key in Preferences._fields:
             self.store.setValue(key, 'unrecognized')
