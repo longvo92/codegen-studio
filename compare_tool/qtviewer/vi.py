@@ -438,6 +438,7 @@ VI = {
     'Run Code Check on a working folder to preview a repair.': 'Chạy Code Check trên thư mục làm việc để xem trước bản sửa.',
     '{}\nRecheck: {} resolved · {} remaining · {} new FAIL': '{}\nKiểm tra lại: {} đã hết · {} còn lại · {} FAIL mới',
     'Auto Fix can fix this.': 'Auto Fix sửa được lỗi này.',
+    'Auto Fix is blocked; see the reasons below.': 'Auto Fix bị chặn; xem lý do bên dưới.',
     # Auto Fix (fix_suggestions.plan_auto_fix / apply_auto_fix)
     'Auto Fix: available ({})': 'Auto Fix: sửa được ({})',
     'Auto Fix: no codegen errors to fix': 'Auto Fix: không có lỗi codegen cần sửa',

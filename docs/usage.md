@@ -232,10 +232,10 @@ compare-tool --check-current Current --auto-fix
 ```
 
 - It is all or nothing over codegen errors at FAIL: if one cannot be fixed (an access-mode mismatch, a Model version mismatch, a conflict, an XSD failure), nothing is written and the reasons are printed. Rule violations never block it and are never changed; WARN findings do not block it.
-- It writes the whole validated plan into CURRENT's ARXML in one transaction, including additions not tied to a finding (what regeneration declares), then runs Code Check again. The terminal lists the changed ARXML files. JSON reports the post-fix result and adds an `auto_fix` block: `requested`, `available`, `applied`, `count`, `changed_files`, `blockers`.
+- It writes the whole validated plan into CURRENT's ARXML in one transaction, including additions not tied to a finding (what regeneration declares), then runs Code Check again. The terminal lists the changed ARXML files. JSON reports the post-fix result and adds an `auto_fix` block: `requested`, `available`, `applied`, `count`, `changed_files`, `blockers`, plus `error` (and `recovery_files` when a rollback was incomplete) after a failed write.
 - Exit code: the post-fix check (`0` once every FAIL is gone, `1` if rule violations remain). Blocked: `1`, nothing written. A failed write is rolled back and exits `2`.
 - ZIP input is refused (exit `2`). There is no undo in the terminal: keep CURRENT under version control.
-- The codegen output folder and XSD come from the `repair` section of `--config`.
+- The codegen output folder and XSD come from the `repair` section of `--config`. Deciding Auto Fix stages the generated ARXML and checks a temporary copy of CURRENT, so `--check-current` takes longer when there are codegen errors.
 
 **Save Report** or `--report` writes `patch_report.txt` and `patch_report.json`
 to a separate new or empty folder. Handler exit codes are `0` for successful

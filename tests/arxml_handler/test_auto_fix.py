@@ -10,9 +10,11 @@ import pytest
 
 from compare_tool import consistency
 from compare_tool.consistency import current_tree_check
-from compare_tool.fix_suggestions import (AutoFixError, apply_auto_fix, changed_files,
-                                          plan_auto_fix, undo_auto_fix)
+from compare_tool.arxml_handler.arxml_parser import NS
+from compare_tool.fix_suggestions import (AutoFixError, apply_auto_fix, auto_fix_suggestion,
+                                          changed_files, plan_auto_fix, undo_auto_fix)
 from compare_tool.main import main
+from conftest import element
 
 
 def digest(folder):
@@ -134,31 +136,56 @@ def test_rule_violation_stays_while_codegen_errors_are_fixed(codegen_layout, tmp
 
 def test_plan_conflict_blocks_and_writes_nothing(codegen_layout):
     layout = codegen_layout()
-    # a second, different copy of the generated component makes the Source
-    # define the same object twice: the patch preflight blocks the plan
-    rtw = layout["rtw"]
-    text = (rtw / "Ctrl_component.arxml").read_text(encoding="utf-8")
-    (rtw / "Ctrl_component_copy.arxml").write_text(text.replace("<MINIMUM-START-INTERVAL>0",
-                                                                "<MINIMUM-START-INTERVAL>1"),
-                                                   encoding="utf-8")
+    # Master already defines /Pkg/If/New, differently from the generated one:
+    # a real Master/Source conflict, which the preflight refuses
+    master = layout["master"] / "Dict_interface.arxml"
+    text = master.read_text(encoding="utf-8")
+    master.write_text(text.replace(
+        "<DATA-ELEMENTS></DATA-ELEMENTS>",
+        "<DATA-ELEMENTS>" + element(extra="<CATEGORY>OTHER</CATEGORY>") + "</DATA-ELEMENTS>"),
+        encoding="utf-8")
     current = layout["current"]
     check = current_tree_check(current)
     before = digest(current)
     fix = plan_auto_fix(current, check)
     assert not fix.available
-    assert fix.blockers
+    assert any("ARXML preflight blocked" in str(b) and "/Pkg/If/New" in str(b)
+               and "differs" in str(b) for b in fix.blockers), fix.blockers
     assert digest(current) == before
 
 
 def test_xsd_failure_blocks(codegen_layout, tmp_path):
     layout = codegen_layout()
-    xsd = tmp_path / "strict.xsd"
-    xsd.write_text('<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">'
-                   '<xs:element name="NOTHING"/></xs:schema>', encoding="utf-8")
+    # an R4 schema whose AUTOSAR root allows no content: the patched output
+    # is really validated, and rejected
+    xsd = tmp_path / "AUTOSAR_00047.xsd"
+    xsd.write_text('<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" '
+                   'targetNamespace="{0}" xmlns="{0}" elementFormDefault="qualified">'
+                   '<xs:element name="AUTOSAR"><xs:complexType/></xs:element></xs:schema>'.format(NS),
+                   encoding="utf-8")
     check = current_tree_check(layout["current"])
     fix = plan_auto_fix(layout["current"], check, xsd=str(xsd))
     assert not fix.available
-    assert fix.blockers
+    assert any("XSD validation failed" in str(b) for b in fix.blockers), fix.blockers
+
+
+def test_rows_never_read_fixable_while_the_fix_is_blocked(codegen_layout, capsys):
+    layout = codegen_layout()
+    add_to_run(layout, "Rte_Read_RPort_Other();")   # no generated ARXML declares this
+    current = layout["current"]
+    check = current_tree_check(current)
+    targets = [f for f in check.findings if f["severity"] == "fail"]
+    assert len(targets) == 2
+    with plan_auto_fix(current, check) as fix:
+        assert not fix.available
+        assert any("not resolved by the generated ARXML" in str(b) for b in fix.blockers)
+        assert not fix.fixes
+        texts = {str(auto_fix_suggestion(f, fix)) for f in targets}
+    assert "Auto Fix can fix this." not in texts
+    assert main(["--check-current", str(current)]) == 1
+    out = capsys.readouterr().out
+    assert "Auto Fix: blocked" in out
+    assert "Auto Fix can fix this." not in out
 
 
 # --- (e) a ZIP is a temporary copy -------------------------------------------------
@@ -246,7 +273,8 @@ def test_cli_auto_fix_blocked_writes_nothing_and_keeps_exit_one(codegen_layout, 
     assert digest(layout["current"]) == before
 
 
-def test_cli_auto_fix_write_failure_rolls_back_and_exits_two(codegen_layout, capsys, monkeypatch):
+def test_cli_auto_fix_write_failure_rolls_back_and_exits_two(codegen_layout, capsys, monkeypatch,
+                                                              tmp_path):
     from compare_tool.arxml_handler import file_transaction
 
     layout = codegen_layout()
@@ -261,10 +289,18 @@ def test_cli_auto_fix_write_failure_rolls_back_and_exits_two(codegen_layout, cap
         return real(path, data)
 
     monkeypatch.setattr(file_transaction, "replace_file", failing)
-    assert main(["--check-current", str(layout["current"]), "--auto-fix"]) == 2
+    out_json = tmp_path / "out.json"
+    assert main(["--check-current", str(layout["current"]), "--auto-fix",
+                 "--json", str(out_json)]) == 2
     err = capsys.readouterr().err
-    assert "AUTO FIX FAILED" in err
+    assert "AUTO FIX FAILED" in err and "Nothing was written." in err
     assert digest(layout["current"]) == before
+    # the machine output still records the run: a missing file would look
+    # like a crash
+    doc = json.loads(out_json.read_text(encoding="utf-8"))
+    assert doc["exit_code"] == 2
+    assert doc["auto_fix"]["applied"] is False
+    assert "disk full" in doc["auto_fix"]["error"]
 
 
 @pytest.mark.parametrize("argv", [["--auto-fix"], ["old", "new", "--auto-fix"]])

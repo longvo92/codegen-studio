@@ -293,6 +293,23 @@ class AutoFix:
         return Message("Auto Fix: blocked")
 
 
+def auto_fix_suggestion(finding, fix=None) -> Message | None:
+    """Per-finding guidance that agrees with the all-or-nothing Auto Fix
+    decision: a finding is "fixable" only when the whole fix is available, and
+    a blocked fix never reads as fixable on any one row."""
+    if fix is None or not candidate(finding):
+        return suggestion(finding)
+    key = finding_key(finding)
+    if key in fix.fixes:
+        return Message("Auto Fix can fix this.")
+    assessment = fix.assessment
+    if assessment is not None and key in assessment.messages:
+        return assessment.messages[key]
+    if fix.blockers:
+        return Message("Auto Fix is blocked; see the reasons below.")
+    return suggestion(finding)
+
+
 def codegen_failures(check):
     """The findings Auto Fix is all-or-nothing over: codegen errors at FAIL.
     Rule violations never block it and are never touched; a WARN codegen

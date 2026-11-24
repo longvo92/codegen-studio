@@ -230,10 +230,10 @@ compare-tool --check-current Current --auto-fix
 ```
 
 - All-or-nothing trên các lỗi codegen mức FAIL: chỉ cần một lỗi không sửa được (access mode lệch, Model version lệch, xung đột, XSD lỗi) thì không ghi gì và in lý do. Vi phạm rule không chặn và không bị sửa; finding WARN không chặn.
-- Ghi toàn bộ plan đã kiểm chứng vào ARXML của CURRENT trong một transaction, kể cả phần bổ sung không gắn với finding nào (đúng như khi gen lại code), rồi chạy lại Code Check. Terminal in danh sách file ARXML đã sửa. JSON báo kết quả sau khi sửa và thêm block `auto_fix`: `requested`, `available`, `applied`, `count`, `changed_files`, `blockers`.
+- Ghi toàn bộ plan đã kiểm chứng vào ARXML của CURRENT trong một transaction, kể cả phần bổ sung không gắn với finding nào (đúng như khi gen lại code), rồi chạy lại Code Check. Terminal in danh sách file ARXML đã sửa. JSON báo kết quả sau khi sửa và thêm block `auto_fix`: `requested`, `available`, `applied`, `count`, `changed_files`, `blockers`, cùng `error` (và `recovery_files` khi rollback chưa xong) nếu ghi lỗi.
 - Exit code: kết quả kiểm tra sau khi sửa (`0` khi hết FAIL, `1` nếu còn vi phạm rule). Bị chặn: `1`, không ghi gì. Ghi lỗi thì rollback và trả `2`.
 - Input ZIP bị từ chối (exit `2`). Terminal không có Undo: hãy giữ CURRENT trong version control.
-- Thư mục codegen và XSD lấy từ section `repair` của `--config`.
+- Thư mục codegen và XSD lấy từ section `repair` của `--config`. Để quyết định Auto Fix, tool chép ARXML đã generate và kiểm tra trên bản sao tạm của CURRENT, nên `--check-current` chạy lâu hơn khi có lỗi codegen.
 
 **Lưu báo cáo** hoặc `--report` ghi `patch_report.txt` và `patch_report.json`
 vào thư mục mới hoặc rỗng, tách biệt với input. Handler trả `0` nếu Preview hoặc

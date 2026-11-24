@@ -22,8 +22,8 @@ from . import (APP_NAME, __version__, consistency, gitsource, serialize, theme, 
                zipsource)
 from .diff_engine import RULES, ruleset_for
 from .fileio import write_text_atomic
-from .fix_suggestions import (AutoFixError, apply_auto_fix, changed_files, plan_auto_fix,
-                              suggestion)
+from .fix_suggestions import (AutoFixError, apply_auto_fix, auto_fix_suggestion, changed_files,
+                              plan_auto_fix)
 from .report import consistency_advisories, model_overview, write_report
 from .view_model import SWC_DISPLAY, iface_kind, swc_item
 from .scanner import (scan, summarize, summarize_a2l, summarize_ifaces,
@@ -143,7 +143,7 @@ def _terminal_overview_lines(results):
     return lines
 
 
-def _current_consistency_lines(check, assessment=None):
+def _current_consistency_lines(check, auto_fix=None):
     """Compact terminal rendering for the CURRENT-tree RTE/ARXML check."""
     status = check.status
     lines = [
@@ -162,7 +162,7 @@ def _current_consistency_lines(check, assessment=None):
         lines.append('  !! [{}] {} {} ({}) -- {}'.format(
             severity, reason, location,
             consistency.CATEGORY_LABEL[finding['category']], detail))
-        fix = suggestion(finding, assessment)
+        fix = auto_fix_suggestion(finding, auto_fix)
         if fix:
             lines.append("     Suggested fix: " + fix)
     for item in check.skipped_accesses:
@@ -782,8 +782,9 @@ def _run_current(ap, args, zip_temp):
     auto_fix = {'requested': bool(args.auto_fix), 'available': fix.available,
                 'applied': False, 'count': fix.count, 'changed_files': [],
                 'blockers': [str(b) for b in fix.blockers]}
+    code = None
     try:
-        for line in _current_consistency_lines(check, fix.assessment):
+        for line in _current_consistency_lines(check, fix):
             print(line)
         print('  ' + fix.summary())
         for blocker in fix.blockers:
@@ -792,28 +793,37 @@ def _run_current(ap, args, zip_temp):
             try:
                 written = apply_auto_fix(fix)
             except AutoFixError as exc:
+                # exit 2, and the machine outputs are still written: a missing
+                # JSON must never be what a failed write looks like
+                code = 2
+                auto_fix['error'] = str(exc.message)
                 print('!! AUTO FIX FAILED -- {}'.format(exc.message), file=sys.stderr)
-                if exc.result is not None and exc.result.can_revert:
-                    print('!! Some ARXML files could not be restored; recover them from version '
-                          'control: {}'.format(', '.join(changed_files(exc.result, root))),
-                          file=sys.stderr)
+                result = exc.result
+                if result is not None and result.can_revert:
+                    files = changed_files(result, root)
+                    auto_fix['recovery_files'] = files
+                    detail = '; '.join(result.report.get('recovery_errors') or ()) or 'recovery required'
+                    print('!! Recovery is incomplete ({}). Check these ARXML files against version '
+                          'control: {}'.format(detail, ', '.join(files)), file=sys.stderr)
                 else:
                     print('!! Nothing was written.', file=sys.stderr)
-                return 2
-            auto_fix.update(applied=True, changed_files=changed_files(written, root))
-            print('Auto Fix applied: {} codegen error(s) fixed; {} ARXML file(s) changed:'.format(
-                fix.count, len(auto_fix['changed_files'])))
-            for rel in auto_fix['changed_files']:
-                print('  ' + rel)
-            check = consistency.current_tree_check(
-                root, config, exclude=args.exclude,
-                ignore_access_port_regex=args.ignore_access_port_regex)
-            print('Code Check after Auto Fix:')
-            for line in _current_consistency_lines(check):
-                print(line)
+                written = None
+            if written is not None:
+                auto_fix.update(applied=True, changed_files=changed_files(written, root))
+                print('Auto Fix applied: {} codegen error(s) fixed; {} ARXML file(s) changed:'.format(
+                    fix.count, len(auto_fix['changed_files'])))
+                for rel in auto_fix['changed_files']:
+                    print('  ' + rel)
+                check = consistency.current_tree_check(
+                    root, config, exclude=args.exclude,
+                    ignore_access_port_regex=args.ignore_access_port_regex)
+                print('Code Check after Auto Fix:')
+                for line in _current_consistency_lines(check):
+                    print(line)
     finally:
         fix.close()
-    code = check.exit_code
+    if code is None:
+        code = check.exit_code
     if args.json or args.sarif:
         settings = _run_settings(args, ())
         try:
