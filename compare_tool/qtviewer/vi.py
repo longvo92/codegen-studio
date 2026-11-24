@@ -1,6 +1,10 @@
 """Vietnamese GUI catalog. English source strings double as translation keys."""
 
 VI = {
+    'Type': 'Loại',
+    'codegen error': 'lỗi codegen',
+    'rule violation': 'vi phạm rule',
+    'input error': 'lỗi input',
     'General': 'Chung',
     'Report': 'Báo cáo',
     'Compare exclusions': 'Mẫu loại trừ Compare',

@@ -18,7 +18,7 @@ from ..messages import Message
 from ..fix_suggestions import (FixAssessment, assess_auto_fix, assess_fix, candidate, fail_counts,
                                finding_key, suggestion)
 from ..zipsource import is_zip
-from ..consistency import CHECKER_SCOPE, ignored_explanation
+from ..consistency import CATEGORY_LABEL, CHECKER_SCOPE, ignored_explanation
 from ..scanner import read_text
 from ..syntax import language_for
 from .diffpane import DiffEditor
@@ -448,7 +448,7 @@ class CodeCheckPage(QWidget):
                                       self._summary_text, sum((previous - actual).values()),
                                       sum((actual & previous).values()), sum((actual - previous).values())))
         self._show_coverage(check)
-        self.tabs.setCurrentIndex(1 if status == 'PASS WITH EXCEPTIONS' and not self._rows else 0)
+        self.tabs.setCurrentIndex(1 if check.notes and not self._rows else 0)
         self.severity.setEnabled(True)
         self.search.setEnabled(True)
         self._filter_rows()
@@ -561,6 +561,9 @@ class CodeCheckPage(QWidget):
     def _show_details(self, severity, finding):
         tr = self._text
         lines = [severity + ' — ' + finding['reason']]
+        if 'category' in finding:
+            # the same type words the terminal prints after the location
+            lines.append(tr('Type') + ': ' + tr(CATEGORY_LABEL[finding['category']]))
         if severity in ('FAIL', 'WARN', 'IGNORED', 'UNCHECKED'):
             fix = suggestion(finding, self.assessment)
             if fix:
@@ -570,7 +573,7 @@ class CodeCheckPage(QWidget):
         elif severity == 'SKIPPED':
             lines.append(tr('Rule configured as skip.'))
         for key, value in finding.items():
-            if key not in ('call', 'reason', 'severity', 'pattern'):
+            if key not in ('call', 'reason', 'severity', 'pattern', 'category'):
                 lines.append('{}: {}'.format(tr(key.replace('_', ' ').capitalize()),
                                              tr(value) if isinstance(value, Message)
                                              else value if isinstance(value, str) else pformat(value)))

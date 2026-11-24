@@ -159,7 +159,7 @@ class TestCodeCheckWorkspace(unittest.TestCase):
             self.settle(lambda: not self.page.is_running() and not self.page.progress.isVisible())
             check.assert_called_once()
 
-        self.assertEqual(self.page.status.text(), 'PASS WITH EXCEPTIONS')
+        self.assertEqual(self.page.status.text(), 'PASS')
         self.page.severity.setCurrentIndex(self.page.severity.findData('IGNORED'))
         self.page.search.setText('Rte_Call_Api')
         item = self.page.findings.topLevelItem(1)
@@ -247,6 +247,9 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.page.search.setText('ACCESS_MODE_MISMATCH')
         self.assertEqual(self.page.findings.topLevelItemCount(), 1)
         self.assertIn('Rte_Write_Speed_Value', self.page.details.toPlainText())
+        # the same type wording as the terminal, never the raw category key
+        self.assertIn('Type: codegen error', self.page.details.toPlainText())
+        self.assertNotIn('Category:', self.page.details.toPlainText())
         self.assertEqual(self.page.source_preview._cur_rows, {0})
         self.assertEqual(self.page.source_preview._nos, ['1'])
         self.assertEqual(self.page.source_location.text(), 'Ctrl.c:1')
@@ -300,7 +303,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         end = with_access.index('</RUNNABLE-ENTITY>')
         without_access = with_access[:start] + with_access[end:]
         for read, status in (('', 'NOT CHECKED'),
-                             ('Rte_Read_Speed_Value();', 'PASS WITH EXCEPTIONS')):
+                             ('Rte_Read_Speed_Value();', 'PASS')):
             with self.subTest(status=status):
                 xml.write_text(with_access if read else without_access, encoding='utf-8')
                 self.code.write_text(
@@ -339,7 +342,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
     def test_policy_only_pass_opens_coverage_and_shows_the_setting(self):
         self.page.ignore.setText('^Unused_')
         self.run_check()
-        self.assertEqual(self.page.status.text(), 'PASS WITH EXCEPTIONS')
+        self.assertEqual(self.page.status.text(), 'PASS')
         self.assertIn('0 scoped exceptions', self.page.summary.text())
         self.assertIn('0 IGNORED', self.page.summary.text())
         self.assertIn('Applied settings', self.page.summary.text())
@@ -361,7 +364,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
             with self.subTest(config=config.name):
                 self.page.set_policy_path(str(config))
                 self.run_check()
-                self.assertEqual(self.page.status.text(), 'PASS WITH EXCEPTIONS')
+                self.assertEqual(self.page.status.text(), 'PASS')
                 self.assertEqual(
                     (self.page.check.checked_calls, self.page.check.rte_calls_detected), (1, 2))
                 self.assertIn(coverage, self.page.coverage.toPlainText())

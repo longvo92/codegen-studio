@@ -298,7 +298,16 @@ python -m compare_tool baseline current --no-report --check-consistency
 | Finding with severity `fail` | 1 |
 | No failed rule or input error | 0 |
 
-`PASS WITH EXCEPTIONS` can result from partial coverage, an applied policy setting, or a scoped exception. The terminal and Code Check **Findings** list `IGNORED` items (coverage limits or regex matches), `SKIPPED` findings (rules set to `skip`), and `EXCEPTION` items (matched scoped exceptions with their justification). Each row includes the source location when available. Open **Coverage & policy** for totals and applied settings.
+Results are `PASS`, `FAIL`, `INCOMPLETE` and `NOT CHECKED`. Partial coverage, an applied policy setting or a scoped exception does not change a `PASS`; the terminal and Code Check **Findings** list `IGNORED` items (coverage limits or regex matches), `SKIPPED` findings (rules set to `skip`), and `EXCEPTION` items (matched scoped exceptions with their justification). Each row includes the source location when available. Open **Coverage & policy** for totals and applied settings.
+
+Every finding has a type:
+
+| Type | Rules | How to resolve |
+|---|---|---|
+| Codegen error (`codegen`) | `no_matching_port_dataelement`, `missing_access_point_in_arxml`, `inconsistent_arxml_access_mode`, `access_mode_mismatch`, `orphan_access` | C and ARXML disagree: fix the ARXML or regenerate the code. |
+| Rule violation (`rule`) | `forbidden_rte_api`, `forbidden_function`, `nvm_package`, `dem_package` | The code breaks your policy: change the model or the policy. |
+
+Read, scan and missing-input findings (`input`) are neither; they make the result `INCOMPLETE`.
 
 `NOT CHECKED` means coverage was skipped, zero RTE calls were checked against ARXML, and there are no findings.
 
@@ -306,7 +315,7 @@ Remaining `UNCHECKED` items report `INCOMPLETE` without changing the exit code. 
 
 CURRENT findings appear in the terminal and Code Check, and can be exported for a delivery record with `--json` / `--sarif`, from `--check-current` or a comparison with `--check-consistency`. They are not in the HTML report.
 
-The JSON has `kind: "current-check"` for `--check-current` (`kind: "compare"` for comparisons), `schema: 1`, `exit_code`, `settings` and a `current_check` block: `status`, `exit_code`, `scope`, `coverage` counts, `policy` and `policy_notes`, plus `findings`, `unchecked`, `ignored`, `exceptions` and `skipped_findings` items, each with `rule`, `file`, `line`, `message` and optional `severity` and `data`. SARIF has one `current/<RULE>` result per item: `error` for failed rules and scan/input errors, `warning` for warn, `note` for unchecked items.
+The JSON has `kind: "current-check"` for `--check-current` (`kind: "compare"` for comparisons), `schema: 1`, `exit_code`, `settings` and a `current_check` block (its own `schema: 2`): `status`, `exit_code`, `scope`, `coverage` counts, `policy` and `policy_notes`, plus `findings`, `unchecked`, `ignored`, `exceptions` and `skipped_findings` items, each with `rule`, `file`, `line`, `message` and optional `severity`, `category` (`codegen`, `rule` or `input`; on findings and skipped findings) and `data`. SARIF has one `current/<RULE>` result per item, with `properties.category` on findings: `error` for failed rules and scan/input errors, `warning` for warn, `note` for unchecked items.
 
 ### Policy configuration
 

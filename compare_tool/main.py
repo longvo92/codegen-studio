@@ -159,8 +159,9 @@ def _current_consistency_lines(check, assessment=None):
         location = '{}:{}'.format(file, line) if line is not None else (file or '-')
         detail = consistency.finding_detail(finding)
         severity = finding['severity'].upper()
-        lines.append('  !! [{}] {} {} -- {}'.format(
-            severity, reason, location, detail))
+        lines.append('  !! [{}] {} {} ({}) -- {}'.format(
+            severity, reason, location,
+            consistency.CATEGORY_LABEL[finding['category']], detail))
         fix = suggestion(finding, assessment)
         if fix:
             lines.append("     Suggested fix: " + fix)
