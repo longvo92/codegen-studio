@@ -6,23 +6,26 @@ from pathlib import Path
 from pprint import pformat
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFontDatabase, QTextCursor
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtGui import QBrush, QColor, QFontDatabase, QIcon, QTextCursor
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QPlainTextEdit, QProgressBar,
-                               QPushButton, QSplitter, QTabWidget, QTreeWidget,
+                               QPushButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import theme
 from ..messages import Message
 from ..fix_suggestions import (AutoFixError, apply_auto_fix, auto_fix_suggestion, fail_counts,
+                               finding_key,
                                plan_auto_fix, undo_auto_fix)
 from ..zipsource import is_zip
-from ..consistency import CATEGORY_LABEL, CHECKER_SCOPE, ignored_explanation
+from ..consistency import (CATEGORY_LABEL, finding_detail, finding_location,
+                           ignored_explanation)
 from ..scanner import read_text
 from ..syntax import language_for
 from .diffpane import DiffEditor
 from .i18n import Texts
 from .highlight import CodeHighlighter
+from .icons import icon
 from .settings import (YamlSettings, load_code_check_defaults, preference_store)
 from .worker import CodeCheckWorker, TaskWorker
 
@@ -31,6 +34,10 @@ _RESULT_ROLES = {
     'FAIL': 'state-error', 'WARN': 'accent', 'UNCHECKED': 'state-busy',
     'EXCEPTION': 'fg-dim', 'IGNORED': 'fg-dim', 'SKIPPED': 'fg-dim',
 }
+# rows that explain coverage rather than report a problem: hidden until
+# "Show ignored" is on (UNCHECKED always shows -- it makes a result INCOMPLETE)
+_QUIET = frozenset(('IGNORED', 'EXCEPTION', 'SKIPPED'))
+_COLUMNS = ['Result', 'Type', 'Problem', 'Location']
 
 
 @dataclass(frozen=True)
@@ -119,7 +126,6 @@ class CodeCheckPage(QWidget):
         self.result_source.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.result_source.hide()
         layout.addWidget(self.result_source)
-        self.tabs = QTabWidget()
         findings = QWidget()
         finding_layout = QVBoxLayout(findings)
         finding_layout.setContentsMargins(0, 8, 0, 0)
@@ -136,8 +142,14 @@ class CodeCheckPage(QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter_rows)
         self.search.setEnabled(False)
+        self.show_ignored = self._text.widget(QCheckBox, 'Show ignored')
+        self._text.bind(self.show_ignored.setToolTip,
+                        'Also list IGNORED, EXCEPTION and SKIPPED rows: coverage limits, '
+                        'scoped exceptions and skipped rules.')
+        self.show_ignored.toggled.connect(self._filter_rows)
         filters.addWidget(self.severity)
         filters.addWidget(self.search, 1)
+        filters.addWidget(self.show_ignored)
         self.visible_count = QLabel(self._text(self._count_text))
         filters.addWidget(self.visible_count)
         # the whole repair: one button that fixes every codegen error at once,
@@ -162,28 +174,21 @@ class CodeCheckPage(QWidget):
         fix_row.addStretch()   # buttons keep their size while the status is hidden
         finding_layout.addLayout(fix_row)
         self.findings = QTreeWidget()
-        self._text.bind_labels(self.findings.setHeaderLabels, ['Result', 'Rule / Reason', 'File', 'Line', 'Function / Runnable', 'API / Access'])
+        self._text.bind_labels(self.findings.setHeaderLabels, _COLUMNS)
         self.findings.setRootIsDecorated(False)
         self.findings.setAlternatingRowColors(True)
         self.findings.setUniformRowHeights(True)
         self.findings.header().setSectionResizeMode(QHeaderView.Interactive)
-        for col, width in enumerate((90, 235, 160, 55, 150, 200)):
+        for col, width in enumerate((110, 130, 420, 220)):
             self.findings.setColumnWidth(col, width)
         self.findings.itemSelectionChanged.connect(self._select_finding)
         finding_layout.addWidget(self.findings, 1)
-        self.tabs.addTab(findings, '')
-        self._text.bind(self.tabs.setTabText, 'Findings', 0)
-        self.coverage = self._text_box('Coverage and effective policy appear after a check.')
-        self.tabs.addTab(self.coverage, '')
-        self._text.bind(self.tabs.setTabText, 'Coverage && policy', 1)
-        layout.addWidget(self.tabs, 1)
+        layout.addWidget(findings, 1)
 
-        # evidence: the selected result's reason above its source
-        self.evidence_panel = QSplitter(Qt.Vertical)
+        # the code at the selected result; its reason is the row's tooltip
+        self.evidence_panel = QWidget()
         self.evidence_panel.setObjectName('checkEvidence')
-        self.details = self._text_box('Select a result to inspect its reason and source.')
-        source_box = QWidget()
-        source_layout = QVBoxLayout(source_box)
+        source_layout = QVBoxLayout(self.evidence_panel)
         source_layout.setContentsMargins(0, 0, 0, 0)
         self.source_location = QLabel(self._text('Source'))
         self.source_location.setTextFormat(Qt.PlainText)
@@ -198,9 +203,6 @@ class CodeCheckPage(QWidget):
         self.source_highlighter = CodeHighlighter(self.source_preview.document())
         source_layout.addWidget(self.source_location)
         source_layout.addWidget(self.source_preview, 1)
-        self.evidence_panel.addWidget(self.details)
-        self.evidence_panel.addWidget(source_box)
-        self.evidence_panel.setSizes([220, 380])
 
         self._refresh_fix()
         self.apply_theme()
@@ -301,9 +303,7 @@ class CodeCheckPage(QWidget):
         self.root = None
         self._rows = []
         self._refresh_fix()
-        self.details.clear()
         self._clear_source()
-        self.coverage.clear()
         self.severity.setEnabled(False)
         self.search.setEnabled(False)
         self._set_count('Checking…')
@@ -346,58 +346,30 @@ class CodeCheckPage(QWidget):
         self._rows += [('EXCEPTION', f) for f in check.exemptions]
         self._rows += [('IGNORED', f) for f in ignored_items]
         self._rows += [('SKIPPED', f) for f in check.skipped_findings]
-        self._set_summary(Message(
-            '{} FAIL  ·  {} WARN  ·  {} UNCHECKED\n'
-            '{} scoped exceptions  ·  {} IGNORED  ·  {} SKIPPED',
-            sum(f['severity'] == 'fail' for f in check.findings),
-            sum(f['severity'] == 'warn' for f in check.findings),
-            len(check.skipped_accesses), len(check.exemptions),
-            len(ignored_items), check.skipped_rules))
+        quiet = sum(severity in _QUIET for severity, _finding in self._rows)
+        counts = Message('{} FAIL  ·  {} WARN  ·  {} UNCHECKED',
+                         sum(f['severity'] == 'fail' for f in check.findings),
+                         sum(f['severity'] == 'warn' for f in check.findings),
+                         len(check.skipped_accesses))
+        # what "Show ignored" would add, so a quiet PASS never hides it
+        self._set_summary(Message('{}  ·  {} ignored', counts, quiet) if quiet else counts)
         if (self._recheck_baseline is not None and self._recheck_baseline.exit_code != 2
                 and check.exit_code != 2):
             previous, actual = fail_counts(self._recheck_baseline), fail_counts(check)
             self._set_summary(Message('{}\nRecheck: {} resolved · {} remaining · {} new FAIL',
                                       self._summary_text, sum((previous - actual).values()),
                                       sum((actual & previous).values()), sum((actual - previous).values())))
-        self._show_coverage(check)
-        self.tabs.setCurrentIndex(1 if check.notes and not self._rows else 0)
         self.severity.setEnabled(True)
         self.search.setEnabled(True)
         self._filter_rows()
 
     def _set_summary(self, message):
         self._summary_text = message
-        summary = self._text(message)
-        if self.check and self.check.notes:
-            summary += '\n' + self._text('Applied settings in Coverage & policy.')
-        self.summary.setText(summary)
+        self.summary.setText(self._text(message))
 
     def _set_count(self, message):
         self._count_text = message
         self.visible_count.setText(self._text(message))
-
-    def _config_text(self):
-        return self._text('Config: {}', self._run_config or self._text('Built-in defaults'))
-
-    def _show_coverage(self, check):
-        """Show coverage totals and effective settings alongside the result rows."""
-        tr = self._text
-        lines = [
-            tr('{} C file(s), {} ARXML file(s), {} access point(s)',
-               check.c_files_scanned, check.arxml_files_scanned, check.access_points_detected),
-            tr('{} / {} RTE call(s) checked', check.checked_calls, check.rte_calls_detected),
-            '', self._config_text(),
-        ]
-        if check.ignored_coverage_summary:
-            lines.append(tr(check.ignored_coverage_summary))
-        if check.notes:
-            lines.extend(['', tr('Applied settings:')] + [tr(note) for note in check.notes])
-        if check.skipped_rules:
-            lines.append(tr('{} finding(s) skipped by rule configuration.', check.skipped_rules))
-        if check.ignored_accesses:
-            lines.append(tr('{} RTE access(es) ignored by the configured port regex.', check.ignored_accesses))
-        lines.extend(['', tr(CHECKER_SCOPE)])
-        self._set_text_preserve_scroll(self.coverage, '\n'.join(lines))
 
     @staticmethod
     def _set_text_preserve_scroll(widget, text):
@@ -408,7 +380,6 @@ class CodeCheckPage(QWidget):
     def _failed(self, message):
         self._set_status('INCOMPLETE', 'state-error')
         self._set_summary(Message('Code Check could not complete: {}', message))
-        self.coverage.setPlainText(self._config_text())
         self._set_count('No results — check did not complete')
 
     def retranslate(self):
@@ -418,57 +389,81 @@ class CodeCheckPage(QWidget):
         self._set_count(self._count_text)
         if self._result_path:
             self.result_source.setText(tr('Results for: {}', self._result_path))
-        if self.check:
-            self._show_coverage(self.check)
-        elif self.coverage.toPlainText():
-            self.coverage.setPlainText(self._config_text())
-        item = self.findings.currentItem()
         self._refresh_fix()
-        if item is not None:
-            self._show_details(*self._rows[item.data(0, Qt.UserRole)])
+        if self.check is not None:
+            self._filter_rows()   # columns and tooltips carry translated text
         if not self.source_location.toolTip():
             self.source_location.setText(tr('Source'))
             if self._source_message:
                 self._set_text_preserve_scroll(self.source_preview, tr(self._source_message))
 
-    @staticmethod
-    def _columns(severity, finding):
-        call = finding.get('call')
-        return [severity, finding['reason'],
-                call.file if call else finding.get('file') or finding.get('arxml_file', ''),
-                str(call.line) if call else '',
-                (call.function or '') if call else finding.get('runnable', ''),
-                call.api if call else ' / '.join(str(finding[k]) for k in ('port', 'data_element') if k in finding)]
+    def _columns(self, severity, finding):
+        tr = self._text
+        file, line = finding_location(finding)
+        category = finding.get('category')
+        return [severity, tr(CATEGORY_LABEL[category]) if category else '',
+                '{}  —  {}'.format(finding['reason'], finding_detail(finding)),
+                '{}:{}'.format(file, line) if line is not None else (file or '')]
 
     def _filter_rows(self):
-        self.details.clear()
+        current = self.findings.currentItem()
+        keep = current.data(0, Qt.UserRole) if current is not None else None
         self._clear_source()
         wanted = self.severity.currentData()
+        show_quiet = self.show_ignored.isChecked()
         query = self.search.text().casefold().strip()
-        items = []
+        fixes = self.auto_fix.fixes if self.auto_fix is not None else frozenset()
+        items, selected = [], None
         for index, (severity, finding) in enumerate(self._rows):
-            columns = self._columns(severity, finding)
             if wanted and severity != wanted:
                 continue
+            # an explicit IGNORED/EXCEPTION/SKIPPED filter shows them too
+            if severity in _QUIET and not (show_quiet or wanted == severity):
+                continue
+            columns = self._columns(severity, finding)
             if query and query not in (' '.join(columns) + ' ' + pformat(finding)).casefold():
                 continue
             item = QTreeWidgetItem(columns)
             item.setData(0, Qt.UserRole, index)
-            for col, value in enumerate(columns):
-                item.setToolTip(col, value)
+            reason = '\n'.join(self._detail_lines(severity, finding))
+            for col in range(len(columns)):
+                item.setToolTip(col, reason)
             item.setForeground(0, QBrush(QColor(theme.c(_RESULT_ROLES[severity]))))
+            self._mark(item, severity == 'FAIL' and finding_key(finding) in fixes)
             items.append(item)
+            if index == keep:
+                selected = item
         with QSignalBlocker(self.findings):
             self.findings.clear()
             self.findings.addTopLevelItems(items)
             if items:
-                self.findings.setCurrentItem(items[0])
+                self.findings.setCurrentItem(selected or items[0])
         count = len(items)
         self._set_count(Message('{} of {} results shown', count, len(self._rows))
                         if self._rows else ('No findings or coverage items.' if self.check else 'No results yet'))
         self._select_finding()
 
-    def _show_details(self, severity, finding):
+    _FIXABLE = Qt.UserRole + 1
+
+    def _mark(self, item, fixable):
+        item.setIcon(0, icon('review-accept', 'state-ready') if fixable else QIcon())
+        item.setData(0, self._FIXABLE, fixable)
+
+    def _mark_fixable(self):
+        """Follow the Auto Fix decision on the shown rows: a mark only while
+        the whole fix is available, on the rows it fixes."""
+        fixes = self.auto_fix.fixes if self.auto_fix is not None else frozenset()
+        for i in range(self.findings.topLevelItemCount()):
+            item = self.findings.topLevelItem(i)
+            severity, finding = self._rows[item.data(0, Qt.UserRole)]
+            self._mark(item, severity == 'FAIL' and finding_key(finding) in fixes)
+
+    def selected_reason(self):
+        """The reason of the selected row: its tooltip."""
+        item = self.findings.currentItem()
+        return item.toolTip(0) if item is not None else ''
+
+    def _detail_lines(self, severity, finding):
         tr = self._text
         lines = [severity + ' — ' + finding['reason']]
         if 'category' in finding:
@@ -491,16 +486,15 @@ class CodeCheckPage(QWidget):
         if call:
             lines.extend([tr('File: {}:{}', call.file, call.line),
                           tr('Function: {}', call.function or tr('(unresolved)')), 'API: ' + call.api])
-        self._set_text_preserve_scroll(self.details, '\n\n'.join(lines))
+        return lines
 
     def _select_finding(self):
         item = self.findings.currentItem()
         if item is None:
             return
         severity, finding = self._rows[item.data(0, Qt.UserRole)]
-        self._show_details(severity, finding)
         call = finding.get('call')
-        rel = item.text(2)
+        rel = finding_location(finding)[0]
         if self._status_text == 'STALE — run again':
             self._clear_source('Run Code Check again before inspecting source.')
             return
@@ -549,6 +543,7 @@ class CodeCheckPage(QWidget):
                 self.auto_fix.close()
             self.auto_fix = None
         self._fix_ticket = None
+        self._mark_fixable()
 
     def repair_settings_changed(self):
         """Codegen folder or XSD changed in Settings: decide again, without
@@ -587,6 +582,7 @@ class CodeCheckPage(QWidget):
             if self.auto_fix is not None:
                 self.auto_fix.close()
             self.auto_fix = result
+            self._mark_fixable()
             if worker.error is not None:
                 self._fix_message = Message('Auto Fix could not be decided: {}', worker.error)
         elif result is not None:

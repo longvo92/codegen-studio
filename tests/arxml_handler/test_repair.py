@@ -202,6 +202,10 @@ def test_qt_auto_fix_apply_undo_and_recheck(codegen_layout, tmp_path):
         assert page.auto_fix_button.isEnabled()
         assert page.auto_fix_button.text() == "Auto Fix (1)"
         assert not page.undo_button.isEnabled()
+        # the row Auto Fix fixes carries the mark, with the four columns
+        row = page.findings.topLevelItem(0)
+        assert row.data(0, page._FIXABLE) is True
+        assert [page.findings.headerItem().text(i) for i in range(4)] ==             ["Result", "Type", "Problem", "Location"]
         # no plan table, no paths: Master and Source stay out of the UI
         assert str(layout["master"]) not in page.fix_status.text()
         staged.append(page.auto_fix.assessment.sources.staged)
@@ -248,9 +252,11 @@ def test_qt_blocked_auto_fix_says_why_and_writes_nothing(codegen_layout, tmp_pat
         assert not page.auto_fix_button.isEnabled()
         assert "regenerate the ARXML" in page.auto_fix_button.toolTip()
         assert page.fix_status.text().startswith("Auto Fix: blocked: ")
+        assert not any(page.findings.topLevelItem(i).data(0, page._FIXABLE)
+                       for i in range(page.findings.topLevelItemCount()))
         item = page.findings.topLevelItem(0)
         page.findings.setCurrentItem(item)
-        assert "Auto Fix can fix this" not in page.details.toPlainText()
+        assert "Auto Fix can fix this" not in page.selected_reason()
     finally:
         window.close()
         app.processEvents()

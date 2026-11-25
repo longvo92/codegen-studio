@@ -61,10 +61,11 @@ Check one CURRENT snapshot against its AUTOSAR declarations, without a baseline.
    function mappings and scoped exceptions, or import a policy file. Under
    **Scope**, enter excluded file globs (one per line) and an ignored-port
    regex. Saving reruns the check.
-3. Filter **Findings** by result type or search text, then select a row to read
-   its reason and source context. **Run** (**F5**) checks again.
-4. Open **Coverage & policy** to review checked calls, scope and applied
-   settings.
+3. Each row shows the result, its type (codegen error or rule violation), the
+   problem and `file:line`; a check mark means Auto Fix fixes it. Hover a row
+   for the reason, select it to see the code in **Source**. IGNORED, EXCEPTION
+   and SKIPPED rows are hidden until **Show ignored**. **Run** (**F5**) checks
+   again.
 
 | Result | Meaning |
 |---|---|
@@ -151,10 +152,10 @@ artifact liên quan nên kiểm tra) nằm trong HTML report và output terminal
 2. Trong **Cài đặt → Policy Code Check…**, chỉnh các mẫu, rule, ánh xạ hàm và ngoại lệ,
    hoặc nhập file policy. Trong **Phạm vi**, nhập glob loại trừ (mỗi dòng một mẫu)
    và regex bỏ qua Port. Bấm **Lưu** sẽ chạy lại check.
-3. Lọc **Finding** theo loại kết quả hoặc tìm kiếm, rồi chọn một dòng để xem lý do
-   và ngữ cảnh source. **Chạy** (**F5**) kiểm tra lại.
-4. Mở **Coverage & policy** để xem các RTE call đã kiểm tra, phạm vi và
-   cấu hình đã áp dụng.
+3. Mỗi dòng có kết quả, loại (lỗi codegen hoặc vi phạm rule), lỗi và `file:line`;
+   dấu tích nghĩa là Auto Fix sửa được. Rê chuột lên dòng để xem lý do, chọn dòng
+   để xem code trong **Source**. Các dòng IGNORED, EXCEPTION và SKIPPED bị ẩn cho
+   tới khi bật **Hiện mục bỏ qua**. **Chạy** (**F5**) kiểm tra lại.
 
 | Kết quả | Ý nghĩa |
 |---|---|
