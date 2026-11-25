@@ -107,7 +107,7 @@ jobs:
             rm -f out.html
           done
 
-      - name: Verify the frozen ARXML Handler
+      - name: Verify Auto Fix in the frozen exe (lxml bundled)
         shell: pwsh
         run: |
           $env:CODEGEN_TEST_EXE = (Resolve-Path dist/compare-tool.exe).Path
