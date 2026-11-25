@@ -7,7 +7,7 @@ from pprint import pformat
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFontDatabase, QTextCursor
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QPlainTextEdit, QProgressBar,
                                QPushButton, QSplitter, QTabWidget, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -23,8 +23,7 @@ from ..syntax import language_for
 from .diffpane import DiffEditor
 from .i18n import Texts
 from .highlight import CodeHighlighter
-from .settings import (YamlSettings, load_code_check_defaults, preference_store,
-                       save_code_check_defaults)
+from .settings import (YamlSettings, load_code_check_defaults, preference_store)
 from .worker import CodeCheckWorker, TaskWorker
 
 
@@ -49,7 +48,7 @@ class CodeCheckPage(QWidget):
     # an Auto Fix or Undo wrote into this folder (Compare results there are stale)
     written = Signal(str)
 
-    def __init__(self, current_source, parent=None, texts=None, *, settings=None,
+    def __init__(self, parent=None, texts=None, *, settings=None,
                  may_check=lambda: True, temporary_source=lambda _path: False,
                  may_write=lambda: False, repair_settings=lambda: {'codegen_root': '', 'xsd': ''}):
         super().__init__(parent)
@@ -57,15 +56,16 @@ class CodeCheckPage(QWidget):
         self._settings = preference_store() if settings is None else settings
         defaults = load_code_check_defaults(self._settings)
         self.policy_path = defaults.config_path
-        self._follows_compare = True
         self._run_policy_path = ''
-        self._defaults_status = ''
         self._status_text = 'NOT RUN'
-        self._summary_text = 'Choose a source and run Code Check to see findings and coverage.'
+        self._summary_text = 'Open a folder or ZIP (File menu, or drop it here) to check it.'
         self._count_text = 'No results yet'
         self._source_message = ''
         self._result_path = ''
-        self._current_source = current_source
+        # the one CURRENT this page checks: set by File > Open folder…, Open
+        # folders…, Git compare, Recent sources or a drop (``set_source``)
+        self._source = ''
+        self._queued = False   # a source change waiting for the running check
         self.worker = None
         # Auto Fix: the decision for the shown result (``plan_auto_fix`` on a
         # worker), the running write (apply or undo), and the last write of
@@ -98,65 +98,19 @@ class CodeCheckPage(QWidget):
         self.status = QLabel(self._text(self._status_text))
         self.status.setObjectName('checkStatus')
 
-        self.setup_panel = QWidget()
-        self.setup_panel.setObjectName('checkSetup')
-        self.setup_panel.setMinimumWidth(260)
-        form = QVBoxLayout(self.setup_panel)
-        form.setContentsMargins(8, 8, 8, 8)
-        form.setSpacing(12)
-        self.inputs = QGroupBox()   # the dock is titled 'Check setup'
-        fields = QVBoxLayout(self.inputs)
-        fields.addWidget(self._text.widget(QLabel, 'CURRENT folder or ZIP'))
-        self.source = QLineEdit()
-        self._text.bind(self.source.setPlaceholderText, 'Select or drop a folder / ZIP')
-        self.source.setClearButtonEnabled(True)
-        fields.addWidget(self.source)
-        browse = QHBoxLayout()
-        folder = self._text.widget(QPushButton, 'Folder…')
-        folder.clicked.connect(self._pick_folder)
-        archive = self._text.widget(QPushButton, 'ZIP…')
-        archive.clicked.connect(self._pick_zip)
-        browse.addWidget(folder)
-        browse.addWidget(archive)
-        fields.addLayout(browse)
-        form.addWidget(self.inputs)
-
-        self.scope = self._text.widget(QGroupBox, 'Scope overrides (optional)')
-        scope_form = QFormLayout(self.scope)
-        self.excludes = QPlainTextEdit()
-        self._text.bind(self.excludes.setPlaceholderText, 'Excluded globs, one per line')
-        self.excludes.setMaximumHeight(72)
-        self.excludes.setPlainText(defaults.excludes)
-        self.ignore = QLineEdit()
-        self._text.bind(self.ignore.setPlaceholderText, 'Additional ignored-port regex')
-        self.ignore.setText(defaults.ignore_regex)
-        scope_form.addRow(self._text.widget(QLabel, 'Exclude'), self.excludes)
-        scope_form.addRow(self._text.widget(QLabel, 'Ignore ports'), self.ignore)
-        form.addWidget(self.scope)
-        self.save_defaults = self._text.widget(QPushButton, 'Save scope as default')
-        self._text.bind(self.save_defaults.setToolTip,
-                        'Remember these scope overrides for the next launch.')
-        self.save_defaults.clicked.connect(self._save_defaults)
-        form.addWidget(self.save_defaults)
-        self.defaults_status = QLabel()
-        self.defaults_status.setWordWrap(True)
-        self.defaults_status.hide()
-        form.addWidget(self.defaults_status)
-        self.run_button = self._text.widget(QPushButton, 'Run Code Check')
-        self.run_button.setObjectName('runCodeCheck')
-        self.run_button.clicked.connect(self.start_check)
-        form.addWidget(self.run_button)
+        # a running check: a thin busy bar beside the verdict
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
+        self.progress.setMaximumWidth(160)
+        self.progress.setTextVisible(False)
         self.progress.hide()
-        form.addWidget(self.progress)
-        form.addStretch()
 
         self.summary = QLabel(self._text(self._summary_text))
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.PlainText)
         summary_row = QHBoxLayout()
         summary_row.addWidget(self.summary, 1)
+        summary_row.addWidget(self.progress, 0, Qt.AlignTop)
         summary_row.addWidget(self.status, 0, Qt.AlignTop)
         layout.addLayout(summary_row)
         self.result_source = QLabel()
@@ -248,17 +202,12 @@ class CodeCheckPage(QWidget):
         self.evidence_panel.addWidget(source_box)
         self.evidence_panel.setSizes([220, 380])
 
-        self.source.textChanged.connect(self._source_changed)
-        for edit in (self.ignore, self.excludes):
-            edit.textChanged.connect(self._scope_changed)
-        self.refresh_current()
-        self._inputs_changed()
         self._refresh_fix()
         self.apply_theme()
 
     def panels(self):
         """The parts the main window docks around this page."""
-        return self.setup_panel, self.evidence_panel
+        return (self.evidence_panel,)
 
     def _text_box(self, placeholder):
         box = QPlainTextEdit()
@@ -268,30 +217,35 @@ class CodeCheckPage(QWidget):
         self._text.bind(box.setPlaceholderText, placeholder)
         return box
 
-    def refresh_current(self):
-        if not self._follows_compare or self.is_running():
+    @property
+    def source_path(self):
+        """The CURRENT folder or ZIP this page checks ('' before one is opened)."""
+        return self._source
+
+    def set_source(self, path, *, run=True):
+        """Check ``path`` now. Every way of opening a source ends here, so a
+        check always follows: a running check finishes first and the new
+        source runs right after it (never two at once, never during a write).
+        ``run=False`` only selects it."""
+        path = str(path or '')
+        changed = path != self._source
+        self._source = path
+        if changed and self.check is not None:
+            self.invalidate_check()
+        if not run:
             return
-        source = str(self._current_source() or '')
-        if source != self.source.text():
-            with QSignalBlocker(self.source):
-                self.source.setText(source)
-            self._inputs_changed()
+        if self.is_running() or self.writing:
+            self._queued = True
+            return
+        self.start_check()
 
-    def _source_changed(self, text):
-        # An explicit source wins for the session. Clearing it restores the
-        # Compare default the next time the workspace is shown.
-        self._follows_compare = not text.strip()
-        self._inputs_changed()
+    def can_run(self):
+        return bool(self._source) and not self.is_running() and not self.writing and self.may_check()
 
-    def _pick_folder(self):
-        path = QFileDialog.getExistingDirectory(self, self._text('CURRENT folder'), self.source.text())
-        if path:
-            self.source.setText(path)
-
-    def _pick_zip(self):
-        path, _ = QFileDialog.getOpenFileName(self, self._text('CURRENT ZIP'), '', self._text('ZIP archives (*.zip);;All files (*)'))
-        if path:
-            self.source.setText(path)
+    def run(self):
+        """Run Code Check again on the current source (the toolbar Run)."""
+        if self.can_run():
+            self.start_check()
 
     def set_policy_path(self, path):
         if path != self.policy_path:
@@ -301,7 +255,6 @@ class CodeCheckPage(QWidget):
     def _inputs_changed(self):
         if self.check is not None:
             self.invalidate_check()
-        self.refresh_run_button()
 
     def invalidate_check(self):
         self._set_status('STALE — run again', 'state-busy')
@@ -309,36 +262,16 @@ class CodeCheckPage(QWidget):
         self._clear_source('Run Code Check again before inspecting source.')
         self._refresh_fix()
 
-    def refresh_run_button(self):
-        self.run_button.setEnabled(bool(self.source.text().strip()) and not self.is_running()
-                                   and self.may_check())
-
-    def _scope_changed(self):
-        self._set_defaults_status('')
-        self._inputs_changed()
-
-    def _set_defaults_status(self, text):
-        self._defaults_status = text
-        self.defaults_status.setText(self._text(text))
-        self.defaults_status.setVisible(bool(text))
-
-    def _save_defaults(self):
-        defaults = load_code_check_defaults(self._settings)._replace(
-            excludes=self.excludes.toPlainText().strip(),
-            ignore_regex=self.ignore.text().strip(),
-        )
-        saved = save_code_check_defaults(self._settings, defaults)
-        self._set_defaults_status('Code Check scope saved.' if saved
-                                  else 'Code Check scope could not be saved.')
-
     def is_running(self):
         return bool(self.worker and self.worker.isRunning())
 
     def input_context(self):
-        source = self.source.text().strip()
+        """Source plus the scope saved in Settings > Code Check."""
+        source = self._source.strip()
+        scope = load_code_check_defaults(self._settings)
         return CheckContext(str(Path(source).resolve()) if source else '', self.policy_path,
-                            tuple(line.strip() for line in self.excludes.toPlainText().splitlines()
-                                  if line.strip()), self.ignore.text().strip())
+                            tuple(line.strip() for line in scope.excludes.splitlines()
+                                  if line.strip()), scope.ignore_regex.strip())
 
     def start_check(self, context=None, *, baseline=None, config=None):
         context = context if isinstance(context, CheckContext) else self.input_context()
@@ -376,10 +309,7 @@ class CodeCheckPage(QWidget):
         self._set_count('Checking…')
         self._set_summary('Checking CURRENT C and ARXML…')
         self._set_status('RUNNING', 'state-busy')
-        self.inputs.setEnabled(False)
-        self.scope.setEnabled(False)
-        self.save_defaults.setEnabled(False)
-        self.run_button.setEnabled(False)
+        self._queued = False
         self.progress.show()
         self.worker = CodeCheckWorker(source, config_path, exclude, context.ignore, self, config=config)
         self.worker.done.connect(self._done)
@@ -389,12 +319,13 @@ class CodeCheckPage(QWidget):
         self.activity_changed.emit()
 
     def _finished(self):
-        self.inputs.setEnabled(True)
-        self.scope.setEnabled(True)
-        self.save_defaults.setEnabled(True)
-        self.refresh_run_button()
         self.progress.hide()
-        self.refresh_current()
+        if self._queued:
+            # the source (or scope) changed while this ran: check that now
+            self._queued = False
+            self.activity_changed.emit()
+            self.start_check()
+            return
         if self.check is not None and self.context != self.input_context():
             self.invalidate_check()
         self.activity_changed.emit()
@@ -479,7 +410,6 @@ class CodeCheckPage(QWidget):
     def retranslate(self):
         tr = self._text
         self.status.setText(tr(self._status_text))
-        self._set_defaults_status(self._defaults_status)
         self._set_summary(self._summary_text)
         self._set_count(self._count_text)
         if self._result_path:
@@ -733,9 +663,7 @@ class CodeCheckPage(QWidget):
             if context.source != self.input_context().source:
                 # an Undo of a folder no longer shown: show that folder again,
                 # so its recheck is the current result, not a stale one
-                with QSignalBlocker(self.source):
-                    self.source.setText(context.source)
-                self._follows_compare = False
+                self._source = context.source
             # always check again: what the write changed is what counts
             self.start_check(context, baseline=check, config=config)
         if touched is not None:
@@ -750,9 +678,6 @@ class CodeCheckPage(QWidget):
 
     def _refresh_fix(self):
         tr = self._text
-        if not self.is_running():
-            for widget in (self.inputs, self.scope, self.save_defaults):
-                widget.setEnabled(not self.writing)
         fix = self.auto_fix
         busy = self.writing or self.fix_worker is not None or self.is_running()
         count = fix.count if fix is not None and fix.available else 0
@@ -794,8 +719,7 @@ class CodeCheckPage(QWidget):
         self.source_preview.apply_theme()
         self.source_highlighter.apply_theme()
         # the run button lives in the docked setup panel, outside this page
-        for widget in (self, self.setup_panel):
-            widget.setStyleSheet(self._status_qss())
+        self.setStyleSheet(self._status_qss())
         self._paint_findings()
 
     def _status_qss(self):

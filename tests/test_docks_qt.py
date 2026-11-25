@@ -71,53 +71,52 @@ class TestWorkspaceDocks(unittest.TestCase):
     def test_one_workspace_with_a_view_switch_and_no_tab_widget(self):
         win = self.window()
         self.assertIsInstance(win.views, QStackedWidget)
-        self.assertEqual([win.views.widget(i) for i in range(2)], [win.compare_page, win.code_check])
-        self.assertEqual([win.view_tabs.tabText(i) for i in range(2)], ['Compare', 'Code Check'])
+        # Code Check first, and the default view
+        self.assertEqual([win.views.widget(i) for i in range(2)], [win.code_check, win.compare_page])
+        self.assertEqual([win.view_tabs.tabText(i) for i in range(2)], ['Code Check', 'Compare'])
+        self.assertIs(win.views.currentWidget(), win.code_check)
         self.assertIs(win.centralWidget(), win.views)
         self.assertIsNone(importlib.util.find_spec('compare_tool.qtviewer.section'))
-        win.view_tabs.setCurrentIndex(1)
-        self.assertIs(win.views.currentWidget(), win.code_check)
         self.assertTrue(win.act_view_check.isChecked())
         win.act_view_compare.trigger()
-        self.assertEqual(win.view_tabs.currentIndex(), 0)
+        self.assertEqual(win.view_tabs.currentIndex(), 1)
+        self.assertIs(win.views.currentWidget(), win.compare_page)
 
     def test_each_view_brings_its_own_panels(self):
         win = self.demo()
-        self.assertEqual(_shown(win.docks), ['filesDock', 'changesDock'])
+        self.assertEqual(_shown(win.docks), ['evidenceDock'])
+        self.assertFalse(hasattr(win, 'setup_dock'))   # sources come from File and drops
         win._show_workspace(1)
-        self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock'])
-        self.assertTrue(win.code_check.run_button.isVisible())
-        win._show_workspace(0)
         self.assertEqual(_shown(win.docks), ['filesDock', 'changesDock'])
+        win._show_workspace(0)
+        self.assertEqual(_shown(win.docks), ['evidenceDock'])
 
     def test_a_view_keeps_the_layout_the_reviewer_left_it_in(self):
         win = self.demo()
+        win._show_workspace(1)
         win.changes_dock.close()
         win.evidence_dock.show()   # a Code Check panel beside the diff
-        win._show_workspace(1)
-        win.setup_dock.close()
         win._show_workspace(0)
-        self.assertEqual(_shown(win.docks), ['filesDock', 'evidenceDock'])
+        win.evidence_dock.close()
         win._show_workspace(1)
-        self.assertEqual(_shown(win.docks), ['evidenceDock'])
+        self.assertEqual(_shown(win.docks), ['filesDock', 'evidenceDock'])
+        win._show_workspace(0)
+        self.assertEqual(_shown(win.docks), [])
         win.act_reset_layout.trigger()
-        self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock'])
+        self.assertEqual(_shown(win.docks), ['evidenceDock'])
 
     def test_reset_puts_moved_tabbed_and_floating_panels_back(self):
         win = self.demo()
-        win._show_workspace(1)
         win.addDockWidget(Qt.LeftDockWidgetArea, win.evidence_dock)
-        win.tabifyDockWidget(win.setup_dock, win.evidence_dock)
         win.evidence_dock.setFloating(True)
         win.act_reset_layout.trigger()
         self.assertEqual(win.dockWidgetArea(win.evidence_dock), Qt.RightDockWidgetArea)
-        self.assertEqual(win.tabifiedDockWidgets(win.setup_dock), [])
         self.assertFalse(win.evidence_dock.isFloating())
-        self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock'])
+        self.assertEqual(_shown(win.docks), ['evidenceDock'])
         # a view opened for the first time starts from the built arrangement too
         win.addDockWidget(Qt.RightDockWidgetArea, win.files_dock)
-        win._layouts.pop(0, None)
-        win._show_workspace(0)
+        win._layouts.pop(1, None)
+        win._show_workspace(1)
         self.assertEqual(win.dockWidgetArea(win.files_dock), Qt.LeftDockWidgetArea)
 
     def test_view_menu_lists_every_panel_and_reset(self):
@@ -128,7 +127,7 @@ class TestWorkspaceDocks(unittest.TestCase):
             self.assertIn(dock.toggleViewAction(), actions)
         self.assertIn(win.act_reset_layout, actions)
         self.assertEqual([d.windowTitle() for d in win.docks],
-                         ['Files', 'Quick changes', 'Check setup', 'Evidence'])
+                         ['Files', 'Quick changes', 'Evidence'])
         win._choose_language('vi')
         self.assertEqual(win.files_dock.windowTitle(), 'Cây file')
 
@@ -150,16 +149,16 @@ class TestWorkspaceDocks(unittest.TestCase):
 
     def test_layouts_survive_a_restart_per_view(self):
         first = self.demo()
-        first.changes_dock.close()
-        first._show_workspace(1)
         first.evidence_dock.close()
+        first._show_workspace(1)
+        first.changes_dock.close()
         first.close()
         state = WindowState(self.path.parent / STATE_FILE)
         self.assertEqual(set(state.layouts), {'compare', 'check'})
         second = self.demo()
-        self.assertEqual(_shown(second.docks), ['filesDock'])
+        self.assertEqual(_shown(second.docks), [])
         second._show_workspace(1)
-        self.assertEqual(_shown(second.docks), ['checkSetupDock'])
+        self.assertEqual(_shown(second.docks), ['filesDock'])
 
     def test_a_layout_saved_before_the_advisories_dock_went_is_discarded(self):
         # a release-4 layout: Compare docks incl. the removed advisories dock,
@@ -177,6 +176,7 @@ class TestWorkspaceDocks(unittest.TestCase):
         state.layouts = {'compare': bytes(old.saveState(1))}
         state.save()
         win = self.demo()
+        win._show_workspace(1)
         self.assertEqual(_shown(win.docks), ['filesDock', 'changesDock'])
 
     def test_an_arxml_write_disables_the_compare_panels(self):

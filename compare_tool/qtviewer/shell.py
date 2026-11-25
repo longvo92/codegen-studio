@@ -29,6 +29,8 @@ def _normal(path):
 def _valid_entry(entry):
     if not isinstance(entry, dict):
         return False
+    if entry.get('kind') == 'folder':
+        return isinstance(entry.get('path'), str) and bool(entry['path'])
     if entry.get('kind') == 'folders':
         return all(isinstance(entry.get(k), str) and entry[k] for k in ('old', 'new'))
     if entry.get('kind') == 'git':
@@ -39,9 +41,16 @@ def _valid_entry(entry):
 
 
 def _identity(entry):
+    if entry['kind'] == 'folder':
+        return ('folder', _normal(entry['path']))
     if entry['kind'] == 'folders':
         return ('folders', _normal(entry['old']), _normal(entry['new']))
     return ('git', _normal(entry['folder']), entry['baseline'], entry.get('current'))
+
+
+def folder_entry(path):
+    """One CURRENT folder or ZIP, opened for Code Check alone."""
+    return {'kind': 'folder', 'path': str(path)}
 
 
 def folders_entry(old, new):
@@ -55,12 +64,15 @@ def git_entry(folder, baseline, current):
 def entry_available(entry):
     """False when a path the entry needs is gone. Such an entry stays listed,
     disabled: silently dropping it would make a moved share look forgotten."""
-    paths = (entry['old'], entry['new']) if entry['kind'] == 'folders' else (entry['folder'],)
+    paths = ((entry['path'],) if entry['kind'] == 'folder'
+             else (entry['old'], entry['new']) if entry['kind'] == 'folders' else (entry['folder'],))
     return all(Path(p).exists() for p in paths)
 
 
 def entry_label(entry, tr):
     """Folder names only; the full paths go in the tooltip."""
+    if entry['kind'] == 'folder':
+        return Path(entry['path']).name or entry['path']
     if entry['kind'] == 'folders':
         return '{}  →  {}'.format(Path(entry['old']).name or entry['old'],
                                   Path(entry['new']).name or entry['new'])
@@ -70,6 +82,8 @@ def entry_label(entry, tr):
 
 
 def entry_tooltip(entry):
+    if entry['kind'] == 'folder':
+        return entry['path']
     if entry['kind'] == 'folders':
         return '{}\n{}'.format(entry['old'], entry['new'])
     return '\n'.join(filter(None, (entry['folder'], entry['baseline'], entry.get('current'))))

@@ -109,7 +109,7 @@ python -m compare_tool --check-current current
 
 ## Portable settings
 
-The viewer saves reusable settings to YAML in the user config directory (`%APPDATA%\CodeGenStudio\settings.yaml` on Windows; the XDG config directory on Linux; `~/Library/Application Support/CodeGenStudio/settings.yaml` on macOS). Open **Settings** to import/export a complete config, including Code Check policy and custom noise rules. Code Check's scope fields are edited in its workspace; use **Save scope as default** before exporting to include current scope changes. Import edits a draft; **Save** applies it and **Cancel** discards it. Source paths and results are not included. Window size and **Recent sources** are kept apart in `window-state.json` beside `settings.yaml`, so an exported config never carries local paths; deleting that file only resets the window. Start from [this example](../examples/app-settings.yaml) if editing by hand.
+The viewer saves reusable settings to YAML in the user config directory (`%APPDATA%\CodeGenStudio\settings.yaml` on Windows; the XDG config directory on Linux; `~/Library/Application Support/CodeGenStudio/settings.yaml` on macOS). Open **Settings** to import/export a complete config, including Code Check policy and custom noise rules. Code Check's scope (excluded globs, ignored-port regex) is in **Settings → Code Check → Scope**. Import edits a draft; **Save** applies it and **Cancel** discards it. Source paths and results are not included. Window size and **Recent sources** are kept apart in `window-state.json` beside `settings.yaml`, so an exported config never carries local paths; deleting that file only resets the window. Start from [this example](../examples/app-settings.yaml) if editing by hand.
 
 CLI uses its existing defaults unless `--config settings.yaml` is supplied. Explicit flags override the file. `--export-config output.yaml` writes resolved settings without scanning. Use `--no-arxml-only`, `--no-check-consistency` or `--clear-exclude` to override enabled settings. A file from an older release that still has `compare.skip_var_renames` or `compare.exit_zero` loads with a warning (stderr, or the viewer banner) and the key is ignored; the next save drops it. Any other unknown key is an error. Python installations need the `config` extra for YAML; EXE and zipapp bundle it.
 
@@ -122,7 +122,7 @@ python -m compare_tool
 python -m compare_tool --viewer baseline current
 ```
 
-Use **File → Open folders…** to select folders or ZIPs, or **File → Git compare…** to choose a folder in a repository. **File → Recent sources** reopens the last eight folder/ZIP pairs and Git comparisons; an entry whose path is gone stays listed but disabled, and a Git entry whose commit no longer exists fails with an error instead of comparing something else. Sources unpacked to a temporary folder (ZIPs passed on the command line) are not remembered. The picker preselects the latest change to that folder on HEAD's first-parent history. Ctrl-click a second commit, right-click and choose **Compare selected**. An ancestor becomes BASELINE. On diverging branches, Git compare orders by committer time and breaks ties by SHA. Use **Swap baseline/current** to reverse the direction.
+Use **File → Open folder…** or **Open ZIP…** to check one CURRENT, **File → Open folders…** to compare two folders or ZIPs, or **File → Git compare…** to choose a folder in a repository. Every way of opening runs Code Check on CURRENT and shows its findings first; two sources are compared too. Dropping one folder or ZIP opens it like **Open folder…**; dropping two compares them, BASELINE first. **File → Recent sources** reopens the last eight single sources, folder/ZIP pairs and Git comparisons; an entry whose path is gone stays listed but disabled, and a Git entry whose commit no longer exists fails with an error instead of comparing something else. Sources unpacked to a temporary folder (ZIPs passed on the command line) are not remembered. The picker preselects the latest change to that folder on HEAD's first-parent history. Ctrl-click a second commit, right-click and choose **Compare selected**. An ancestor becomes BASELINE. On diverging branches, Git compare orders by committer time and breaks ties by SHA. Use **Swap baseline/current** to reverse the direction.
 
 The graph shows commits that changed the selected path, including changes on merged branches. A merge appears if it changed the folder relative to its first parent. Select the repository root to browse its full HEAD history. **Find next** searches the filtered history, including pages still to load. **Go to revision** accepts a SHA, branch, tag or a revision such as `HEAD~3`. When that commit is outside the folder filter, the picker selects the latest folder change on its first-parent history and shows the resolved SHA.
 
@@ -134,8 +134,8 @@ Every command sits in the menu bar:
 
 | Menu | Contents |
 |---|---|
-| **File** | Open folders…, Git compare…, Recent sources, Export report…, Quit |
-| **View** | Compare / Code Check view, each panel, Hide identical, Reset layout |
+| **File** | Open folder…, Open ZIP…, Open folders…, Git compare…, Recent sources, Export report…, Quit |
+| **View** | Code Check / Compare view, each panel, Hide identical, Reset layout |
 | **Settings** | Settings…, Code Check policy…, Compare rules…, Report options… (the dialog on that page), Language, Theme |
 | **Help** | User guide, Release notes (English), About |
 
@@ -157,28 +157,29 @@ Open folders, Git compare and Export report are in the **File** menu only. The *
 | `Ctrl+Home` / `Ctrl+End` | First / last change in the file |
 | `Ctrl+F`, `F3` / `Shift+F3` | Find, next / previous match |
 | `Ctrl+E` | Export HTML |
-| `Ctrl+O` / `Ctrl+G` | Open folders / Git compare |
-| `Ctrl+1` / `Ctrl+2` | Compare / Code Check view |
+| `Ctrl+Shift+O` / `Ctrl+O` / `Ctrl+G` | Open folder / Open folders / Git compare |
+| `F5` | Run: check again, and compare again when two sources are open |
+| `Ctrl+1` / `Ctrl+2` | Code Check / Compare view |
 | `Ctrl+,` | Settings |
 | `Ctrl+Q` | Quit |
 | `F1` | Open the offline guide |
 
 ### One workspace: Compare and Code Check views
 
-Compare and Code Check share one window. The switch under the menu bar (or **View**, `Ctrl+1` / `Ctrl+2`) brings a view to the front:
+Code Check and Compare share one window; Code Check is the default view. The switch under the menu bar (or **View**, `Ctrl+1` / `Ctrl+2`) brings a view to the front, and **Run** (`F5`) beside it checks again:
 
+- **Code Check**: the findings with **Auto Fix** and **Undo**, and the **Evidence** panel.
 - **Compare**: the diff, with the **Files** and **Quick changes** panels. Regeneration advisories are in the HTML report and the terminal output.
-- **Code Check**: the findings with **Auto Fix** and **Undo**, and the **Check setup** and **Evidence** panels.
 
 Every panel can be closed, moved, floated or tabbed, and **View** shows or hides any of them in either view, for example **Evidence** beside the diff. Each view remembers its own layout, also for the next launch; **View → Reset layout** restores the current view's default.
 
-Choose **Code Check** to validate one CURRENT snapshot independently of Compare; no BASELINE is needed:
+Code Check validates one CURRENT snapshot; no BASELINE is needed:
 
-1. Code Check uses Compare's CURRENT folder when available. Select or drop a different folder or ZIP in **Check setup** to override it for the session. Clear the source and switch back to Code Check to follow Compare again.
-2. In **Settings → Code Check policy…**, edit policy patterns, rule severities, function mappings and scoped exceptions in their fields, or choose a YAML/JSON policy file to import its contents. **Save** applies the edited policy. In **Scope overrides**, enter excluded globs (one per line) and an additional ignored-port regex. Use **Save scope as default** to remember those fields.
-3. Select **Run Code Check**. Filter by result type or text. Select a row to inspect its reason and source context.
+1. Open a folder or ZIP (**File → Open folder…**, **Open ZIP…**, a drop or **Recent sources**). Code Check runs at once; opening another source while it runs checks the new one right after.
+2. In **Settings → Code Check policy…**, edit policy patterns, rule severities, function mappings and scoped exceptions in their fields, or choose a YAML/JSON policy file to import its contents. Under **Scope**, enter excluded globs (one per line) and an ignored-port regex. **Save** applies them and reruns the check.
+3. Filter by result type or text. Select a row to inspect its reason and source context.
 
-**Findings** lists failed rules, warnings, unchecked or ignored items, skipped findings and scoped exceptions with source evidence. **Coverage & policy** shows checked calls, scope and applied settings. Both views retain their inputs and results when switching. Run the check again after changing inputs. See [Consistency check](#consistency-check) for the shared CLI/GUI rules and coverage limits.
+**Findings** lists failed rules, warnings, unchecked or ignored items, skipped findings and scoped exceptions with source evidence. **Coverage & policy** shows checked calls, scope and applied settings. Both views retain their results when switching. See [Consistency check](#consistency-check) for the shared CLI/GUI rules and coverage limits.
 
 ### Auto Fix
 

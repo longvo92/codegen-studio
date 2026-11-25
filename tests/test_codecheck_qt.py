@@ -57,9 +57,9 @@ class TestCodeCheckWorkspace(unittest.TestCase):
             str(Path(self.temp.name) / 'viewer.ini'), QSettings.IniFormat))
         self.addCleanup(self.win.close)
         self.win.show()
-        self.win.views.setCurrentIndex(1)
+        self.win.views.setCurrentIndex(0)
         self.page = self.win.code_check
-        self.page.source.setText(str(self.root))
+        self.page.set_source(str(self.root), run=False)
         self.app.processEvents()
 
     def settle(self, predicate):
@@ -74,8 +74,23 @@ class TestCodeCheckWorkspace(unittest.TestCase):
         self.fail('Qt worker did not finish')
 
     def run_check(self):
-        self.page.run_button.click()
+        self.settle(lambda: not self.page.is_running())
+        self.page.run()
         self.settle(lambda: not self.page.is_running() and not self.page.progress.isVisible())
+
+    def set_scope(self, excludes=None, ignore=None):
+        """The Code Check scope lives in Settings: save it there, as the
+        Settings dialog does, and mark the shown result stale."""
+        from compare_tool.qtviewer.settings import (load_code_check_defaults,
+                                                    save_code_check_defaults)
+        current = load_code_check_defaults(self.win._settings)
+        changes = {}
+        if excludes is not None:
+            changes['excludes'] = excludes
+        if ignore is not None:
+            changes['ignore_regex'] = ignore
+        self.assertTrue(save_code_check_defaults(self.win._settings, current._replace(**changes)))
+        self.page._inputs_changed()
 
     def save_policy(self, path):
         from compare_tool.qtviewer.settings import SettingsDialog
@@ -94,43 +109,26 @@ class TestCodeCheckWorkspace(unittest.TestCase):
         self.code.write_text(
             'void Ctrl_Step(void) { Rte_Read_Speed_Value(); banned(); }\n', encoding='utf-8')
         (self.root / 'Ignored.c').write_text('void Other(void) { banned(); }\n', encoding='utf-8')
-        self.page.excludes.setPlainText('Ignored.c\n*.tmp')
-        self.page.ignore.setText('^Unused_')
-        self.page.save_defaults.click()
-        self.assertEqual(self.page.defaults_status.text(), 'Code Check scope saved.')
-
+        self.set_scope(excludes='Ignored.c\n*.tmp', ignore='^Unused_')
         self.save_policy(str(policy))
         self.assertEqual(self.page.policy_path, str(policy))
-        self.page.excludes.clear()
-        self.page.ignore.clear()
         store_path = self.win._settings.fileName()
         self.win.close()
         reopened = MainWindow(settings=QSettings(store_path, QSettings.IniFormat))
         self.addCleanup(reopened.close)
         self.win, self.page = reopened, reopened.code_check
         self.win.show()
-        self.win.views.setCurrentIndex(1)
         self.assertEqual(self.page.policy_path, str(policy))
-        self.assertEqual(self.page.excludes.toPlainText(), 'Ignored.c\n*.tmp')
-        self.assertEqual(self.page.ignore.text(), '^Unused_')
-        self.assertEqual(self.page.source.text(), '')
+        self.assertEqual(self.page.source_path, '')
         self.assertIsNone(self.page.worker)
+        self.assertEqual(self.page.input_context().exclude, ('Ignored.c', '*.tmp'))
+        self.assertEqual(self.page.input_context().ignore, '^Unused_')
 
-        self.page.source.setText(str(self.root))
+        self.page.set_source(str(self.root), run=False)
         self.run_check()
         self.assertEqual([row['reason'] for row in self.page.check.findings], ['FORBIDDEN_FUNCTION'])
         self.assertEqual(self.page.check.c_files_scanned, 1)
         self.assertIn('Ignored access regex: (?:^Unused_)', self.page.coverage.toPlainText())
-
-        self.save_policy('')
-        self.page.excludes.clear()
-        self.page.ignore.clear()
-        self.page.save_defaults.click()
-        reset = MainWindow(settings=QSettings(store_path, QSettings.IniFormat))
-        self.addCleanup(reset.close)
-        self.assertEqual(reset.code_check.policy_path, '')
-        self.assertEqual(reset.code_check.excludes.toPlainText(), '')
-        self.assertEqual(reset.code_check.ignore.text(), '')
 
     def test_language_switch_during_check_and_after_selection(self):
         self.code.write_text(
@@ -147,13 +145,12 @@ class TestCodeCheckWorkspace(unittest.TestCase):
 
         with mock.patch('compare_tool.qtviewer.worker.current_tree_check',
                         side_effect=gated_check) as check:
-            self.page.run_button.click()
+            self.page.run()
             try:
                 self.assertTrue(started.wait(5))
                 worker = self.page.worker
                 self.win._apply_preferences(self.win._prefs._replace(language='vi', theme='dark'))
                 self.assertEqual(self.page.status.text(), 'ĐANG CHẠY')
-                self.assertEqual(self.page.run_button.text(), 'Chạy Code Check')
             finally:
                 release.set()
             self.settle(lambda: not self.page.is_running() and not self.page.progress.isVisible())
@@ -212,7 +209,8 @@ class TestCodeCheckWorkspace(unittest.TestCase):
         self.assertIn('REPORT INCOMPLETE', output.read_text(encoding='utf-8'))
 
     def test_standalone_pass_matches_cli_without_starting_compare(self):
-        self.assertEqual([self.win.view_tabs.tabText(i) for i in range(2)], ['Compare', 'Code Check'])
+        self.assertEqual([self.win.view_tabs.tabText(i) for i in range(2)], ['Code Check', 'Compare'])
+        self.assertIs(self.win.views.currentWidget(), self.page)
         self.assertIsNone(self.win.worker)
         self.assertFalse(self.win.act_export.isEnabled())
         # the Compare toolbar is hidden here, but File > Open folders still works
@@ -258,7 +256,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertEqual(self.page.findings.topLevelItemCount(), 0)
         self.assertIs(self.page.check, check)
         self.assertEqual(self.page.status.text(), 'FAIL')
-        self.page.ignore.setText('^Bsw_')
+        self.set_scope(ignore='^Bsw_')
         self.assertIn('STALE', self.page.status.text())
         self.assertIn('Config: Built-in defaults', self.page.coverage.toPlainText())
         self.assertIn(str(self.root.resolve()), self.page.result_source.text())
@@ -339,7 +337,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
                 self.assertNotIn('[UNCHECKED]', output.getvalue())
 
     def test_policy_only_pass_opens_coverage_and_shows_the_setting(self):
-        self.page.ignore.setText('^Unused_')
+        self.set_scope(ignore='^Unused_')
         self.run_check()
         self.assertEqual(self.page.status.text(), 'PASS')
         self.assertIn('0 scoped exceptions', self.page.summary.text())
@@ -448,39 +446,39 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.page.search.setText('CONSISTENCY_SCAN_ERROR')
         self.assertIn('CONSISTENCY_SCAN_ERROR', self.page.details.toPlainText())
         self.page.search.clear()
-        self.page.excludes.setPlainText('*.c\n*.arxml')
+        self.set_scope(excludes='*.c\n*.arxml')
         self.run_check()
         self.assertEqual(self.page.check.exit_code, 2)
         self.assertIn('no C files', self.page.details.toPlainText())
 
     def test_bad_source_config_regex_and_worker_crash_clear_previous_pass(self):
         self.run_check()
-        self.page.source.setText(str(self.root / 'missing'))
+        self.page.set_source(str(self.root / 'missing'), run=False)
         self.run_check()
         self.assertIsNone(self.page.check)
         self.assertEqual(self.page.status.text(), 'INCOMPLETE')
         self.assertEqual(self.page.findings.topLevelItemCount(), 0)
         self.assertFalse(self.page.severity.isEnabled())
         self.assertFalse(self.page.search.isEnabled())
-        self.page.source.setText(str(self.root))
+        self.page.set_source(str(self.root), run=False)
         bad = Path(self.temp.name) / 'bad.json'
         bad.write_text('{broken', encoding='utf-8')
         self.page.set_policy_path(str(bad))
         self.run_check()
         self.assertIn('JSONDecodeError', self.page.summary.text())
         self.page.set_policy_path('')
-        self.page.ignore.setText('[')
+        self.set_scope(ignore='[')
         self.run_check()
         self.assertEqual(self.page.status.text(), 'INCOMPLETE')
-        self.page.ignore.clear()
+        self.set_scope(ignore='')
         with mock.patch('compare_tool.qtviewer.worker.current_tree_check', side_effect=RuntimeError('test crash')):
             self.run_check()
         self.assertIn('test crash', self.page.summary.text())
 
     def test_coverage_keeps_scope_settings_without_repeating_findings(self):
         self.code.write_text('void Ctrl_Step(void) { Rte_Write_Speed_Value(); }', encoding='utf-8')
-        self.page.excludes.setPlainText('unused/*')
-        self.page.ignore.setText('^Bsw_')
+        self.set_scope(excludes='unused/*')
+        self.set_scope(ignore='^Bsw_')
         self.run_check()
         coverage = self.page.coverage.toPlainText()
         self.assertIn('1 C file(s), 1 ARXML file(s)', coverage)
@@ -495,7 +493,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertTrue(self.page.search.isEnabled())
         # Editing setup must not relabel the completed run's provenance.
         self.page.set_policy_path(str(self.root / 'new-policy.yaml'))
-        self.page.source.setText(str(self.root / 'other'))
+        self.page.set_source(str(self.root / 'other'), run=False)
         self.assertIn('STALE', self.page.status.text())
         self.assertEqual(self.page.coverage.toPlainText(), coverage)
         self.assertEqual(self.page.result_source.text(), 'Results for: ' + str(self.root.resolve()))
@@ -506,12 +504,12 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         with zipfile.ZipFile(archive, 'w') as out:
             for path in self.root.iterdir():
                 out.write(path, 'delivery/' + path.name)
-        self.page.source.setText(str(archive))
+        self.page.set_source(str(archive), run=False)
         self.run_check()
         extracted = self.page.root
         self.assertTrue(extracted.is_dir())
         self.assertIn('Rte_Write', self.page.source_preview.toPlainText())
-        self.page.source.setText(str(self.root))
+        self.page.set_source(str(self.root), run=False)
         self.run_check()
         self.assertFalse(extracted.exists())
 
@@ -519,60 +517,84 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         demo = Path(__file__).parent / 'fixtures' / 'demo'
         self.win.old, self.win.new = str(demo / 'old'), str(demo / 'new')
         self.win._start_scan()
-        self.settle(lambda: bool(self.win._raw_results) and not self.win.worker.isRunning())
+        # a compare checks its CURRENT too
+        self.assertEqual(self.page.source_path, str(demo / 'new'))
+        self.settle(lambda: bool(self.win._raw_results) and not self.win.worker.isRunning()
+                    and not self.page.is_running())
         raw = self.win._raw_results.copy()
-        self.run_check()
         check = self.page.check
-        self.win.views.setCurrentIndex(0)
+        self.assertIsNotNone(check)
+        self.win.views.setCurrentIndex(1)
         self.app.processEvents()
-        self.assertTrue(self.win.act_open.isVisible())
         self.assertTrue(self.win.act_export.isEnabled())
         self.assertEqual(self.win._raw_results, raw)
         self.assertTrue(self.win.tree.isVisible())
-        self.win.views.setCurrentIndex(1)
+        self.win.views.setCurrentIndex(0)
         self.assertIs(self.page.check, check)
         self.assertIn('Code Check', self.win.windowTitle())
-        self.assertEqual(self.page.source.text(), str(self.root))
 
-    def test_compare_current_is_the_default_until_the_user_picks_a_source(self):
-        self.page.source.clear()
-
-        def select_code_check(current):
-            self.win.views.setCurrentIndex(0)
-            self.win.new = current
-            self.win.views.setCurrentIndex(1)
-
-        select_code_check(str(self.root))
-        self.assertEqual(self.page.source.text(), str(self.root))
-        self.assertTrue(self.page.run_button.isEnabled())
-        self.assertIsNone(self.page.worker)
-
-        other = self.root.parent / 'next-current'
-        other.mkdir()
-        select_code_check(str(other))
-        self.assertEqual(self.page.source.text(), str(other))
-
-        manual = self.root.parent / 'manual'
-        manual.mkdir()
-        self.page.source.setText(str(manual))
-        select_code_check(str(self.root))
-        self.assertEqual(self.page.source.text(), str(manual))
-
-        self.page.source.clear()
-        select_code_check(str(self.root))
-        self.assertEqual(self.page.source.text(), str(self.root))
-        select_code_check(None)
-        self.assertEqual(self.page.source.text(), '')
-        self.assertFalse(self.page.run_button.isEnabled())
-
-    def test_drop_in_code_check_does_not_replace_comparison_sources(self):
+    def test_one_dropped_folder_is_checked_and_clears_the_comparison(self):
+        demo = Path(__file__).parent / 'fixtures' / 'demo'
+        self.win.old, self.win.new = str(demo / 'old'), str(demo / 'new')
+        self.win.views.setCurrentIndex(1)
         data = QMimeData()
         data.setUrls([QUrl.fromLocalFile(str(self.root))])
         event = QDropEvent(QPointF(20, 20), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier)
         self.win.dropEvent(event)
-        self.assertEqual(Path(self.page.source.text()), self.root)
+        self.assertEqual(Path(self.page.source_path), self.root.resolve())
         self.assertIsNone(self.win.old)
         self.assertIsNone(self.win.new)
+        self.assertIs(self.win.views.currentWidget(), self.page)
+        self.settle(lambda: self.page.check is not None and not self.page.is_running())
+        self.assertEqual(self.page.status.text(), 'PASS')
+        self.assertIsNone(self.win.worker)   # nothing to compare
+        self.assertEqual(self.win.window_state.recent[0],
+                         {'kind': 'folder', 'path': str(self.root.resolve())})
+
+    def test_two_dropped_folders_compare_and_check_current(self):
+        demo = Path(__file__).parent / 'fixtures' / 'demo'
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(str(demo / 'old')), QUrl.fromLocalFile(str(demo / 'new'))])
+        event = QDropEvent(QPointF(20, 20), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier)
+        self.win.views.setCurrentIndex(1)
+        self.win.dropEvent(event)
+        self.assertIs(self.win.views.currentWidget(), self.page)   # Findings first
+        self.assertEqual(Path(self.page.source_path), demo / 'new')
+        self.settle(lambda: bool(self.win._raw_results) and not self.win.worker.isRunning()
+                    and self.page.check is not None and not self.page.is_running())
+        self.assertTrue(self.win._raw_results)
+
+    def test_toolbar_run_reruns_what_is_open(self):
+        self.assertFalse(self.win.act_run.isEnabled())
+        self.page.set_source(str(self.root))
+        self.settle(lambda: self.page.check is not None and not self.page.is_running())
+        self.assertTrue(self.win.act_run.isEnabled())
+        first = self.page.check
+        self.win.act_run.trigger()
+        self.settle(lambda: self.page.check is not None and not self.page.is_running())
+        self.assertIsNot(self.page.check, first)
+        self.assertIsNone(self.win.worker)   # one source: no compare
+
+    def test_a_new_source_during_a_check_runs_after_it(self):
+        started, release = threading.Event(), threading.Event()
+        real = current_tree_check
+
+        def gated(*args, **kwargs):
+            started.set()
+            release.wait(10)
+            return real(*args, **kwargs)
+
+        other = self.root.parent / 'second'
+        other.mkdir()
+        with mock.patch('compare_tool.qtviewer.worker.current_tree_check', side_effect=gated):
+            self.page.set_source(str(self.root))
+            self.assertTrue(started.wait(5))
+            self.page.set_source(str(other))     # superseded, never interleaved
+            self.assertTrue(self.page.is_running())
+            release.set()
+            self.settle(lambda: self.page.check is not None and not self.page.is_running()
+                        and Path(self.page.context.source) == other.resolve())
+        self.assertEqual(Path(self.page.context.source), other.resolve())
 
     def test_theme_switch_keeps_selection_and_results(self):
         self.code.write_text('void Ctrl_Step(void) { Rte_Write_Speed_Value(); }', encoding='utf-8')
@@ -586,7 +608,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
     def test_compare_actions_stay_below_the_file_tree_and_inside_compare(self):
         from PySide6.QtGui import QAction
         from PySide6.QtWidgets import QToolBar
-        self.win.views.setCurrentIndex(0)
+        self.win.views.setCurrentIndex(1)
         self.app.processEvents()
         tree_bottom = self.win.tree.mapTo(self.win, QPoint(0, self.win.tree.height())).y()
         toolbar_top = self.win.compare_toolbar.mapTo(self.win, QPoint(0, 0)).y()
@@ -610,7 +632,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertNotIn('Review', [action.text() for action in actions])
         self.assertFalse({'Ctrl+R', 'Ctrl+Shift+R'} & {action.shortcut().toString() for action in actions})
         self.assertFalse(hasattr(self.win, 'review_panel'))
-        self.win.views.setCurrentIndex(1)
+        self.win.views.setCurrentIndex(0)
         self.app.processEvents()
         self.assertFalse(self.win.compare_toolbar.isVisible())
         self.assertTrue(self.win.menuBar().isVisible())

@@ -108,7 +108,7 @@ python -m compare_tool --check-current current
 
 ## Cấu hình YAML
 
-Viewer tự lưu settings vào YAML trong thư mục cấu hình người dùng. Trong **Settings**, dùng **Import Config…** và **Export Config…** để chuyển cả policy Code Check và custom noise rules. Phạm vi Code Check được chỉnh trong workspace; bấm **Save scope as default** trước khi export nếu muốn mang theo phạm vi vừa sửa. Import chỉ sửa bản nháp; **Save** mới áp dụng, **Cancel** bỏ thay đổi. Config không chứa đường dẫn nguồn hoặc kết quả. Kích thước cửa sổ và **Nguồn gần đây** được lưu riêng trong `window-state.json` cạnh `settings.yaml`, nên config export không mang đường dẫn máy local; xóa file đó chỉ reset cửa sổ.
+Viewer tự lưu settings vào YAML trong thư mục cấu hình người dùng. Trong **Settings**, dùng **Import Config…** và **Export Config…** để chuyển cả policy Code Check và custom noise rules. Phạm vi Code Check (glob loại trừ, regex bỏ qua Port) nằm trong **Cài đặt → Code Check → Phạm vi**. Import chỉ sửa bản nháp; **Save** mới áp dụng, **Cancel** bỏ thay đổi. Config không chứa đường dẫn nguồn hoặc kết quả. Kích thước cửa sổ và **Nguồn gần đây** được lưu riêng trong `window-state.json` cạnh `settings.yaml`, nên config export không mang đường dẫn máy local; xóa file đó chỉ reset cửa sổ.
 
 CLI chỉ đọc YAML khi truyền `--config settings.yaml`. Flag được truyền rõ ràng có ưu tiên cao hơn file. `--export-config output.yaml` ghi settings đã resolve mà không chạy scan. Các flag `--no-arxml-only`, `--no-check-consistency` và `--clear-exclude` ghi đè giá trị bật trong YAML. File của bản cũ còn `compare.skip_var_renames` hoặc `compare.exit_zero` vẫn load được, kèm cảnh báo (stderr hoặc banner của viewer) và key đó bị bỏ qua; lần lưu sau sẽ xóa key. Key lạ khác vẫn là lỗi. Với bản Python, cài extra `config`; EXE và zipapp đã bundle YAML.
 
@@ -121,7 +121,7 @@ python -m compare_tool
 python -m compare_tool --viewer baseline current
 ```
 
-Dùng **File → Mở thư mục…** để chọn thư mục hoặc ZIP, hoặc **File → So sánh với Git…** để chọn một thư mục trong repository. **File → Nguồn gần đây** mở lại tối đa tám cặp thư mục/ZIP và phép so sánh Git gần nhất; mục có đường dẫn không còn tồn tại vẫn hiện nhưng bị mờ, còn mục Git có commit không còn tồn tại sẽ báo lỗi thay vì so sánh nhầm. Nguồn được giải nén vào thư mục tạm (ZIP truyền qua dòng lệnh) không được ghi nhớ. Tool chọn sẵn commit gần nhất thay đổi thư mục trên lịch sử first-parent từ HEAD. Giữ Ctrl để chọn thêm một commit, bấm chuột phải rồi chọn **So sánh các commit đã chọn**. Commit tổ tiên là BASELINE. Nếu hai nhánh rẽ, tool xếp theo thời gian commit và dùng SHA khi trùng thời gian. Dùng **Đổi chỗ BASELINE và CURRENT** để đảo chiều.
+Dùng **File → Mở thư mục…** hoặc **Mở ZIP…** để kiểm tra một CURRENT, **File → Mở các thư mục…** để so sánh hai thư mục hoặc ZIP, hoặc **File → So sánh với Git…** để chọn một thư mục trong repository. Mọi cách mở đều chạy Code Check trên CURRENT và hiện finding trước; khi có hai nguồn thì so sánh luôn. Thả một thư mục hay ZIP vào cửa sổ tương đương **Mở thư mục…**; thả hai thì so sánh, BASELINE trước. **File → Nguồn gần đây** mở lại tối đa tám nguồn đơn, cặp thư mục/ZIP và phép so sánh Git gần nhất; mục có đường dẫn không còn tồn tại vẫn hiện nhưng bị mờ, còn mục Git có commit không còn tồn tại sẽ báo lỗi thay vì so sánh nhầm. Nguồn được giải nén vào thư mục tạm (ZIP truyền qua dòng lệnh) không được ghi nhớ. Tool chọn sẵn commit gần nhất thay đổi thư mục trên lịch sử first-parent từ HEAD. Giữ Ctrl để chọn thêm một commit, bấm chuột phải rồi chọn **So sánh các commit đã chọn**. Commit tổ tiên là BASELINE. Nếu hai nhánh rẽ, tool xếp theo thời gian commit và dùng SHA khi trùng thời gian. Dùng **Đổi chỗ BASELINE và CURRENT** để đảo chiều.
 
 Graph hiển thị các commit đã thay đổi đường dẫn được chọn, kể cả thay đổi trên các nhánh đã merge. Merge xuất hiện khi thư mục thay đổi so với first parent. Chọn root của repository để xem toàn bộ lịch sử từ HEAD. **Tìm tiếp** tìm trong lịch sử đã lọc, kể cả các trang chưa hiển thị. **Đi tới revision** nhận SHA, branch, tag hoặc revision như `HEAD~3`. Khi commit nằm ngoài bộ lọc, tool chọn thay đổi gần nhất của thư mục trên lịch sử first-parent từ revision đó và báo SHA được chọn.
 
@@ -133,8 +133,8 @@ Mọi lệnh nằm trên thanh menu:
 
 | Menu | Nội dung |
 |---|---|
-| **File** | Mở thư mục…, So sánh với Git…, Nguồn gần đây, Xuất report…, Thoát |
-| **Xem** | View So sánh / Code Check, từng panel, Ẩn file Identical, Khôi phục bố cục |
+| **File** | Mở thư mục…, Mở ZIP…, Mở các thư mục…, So sánh với Git…, Nguồn gần đây, Xuất report…, Thoát |
+| **Xem** | View Code Check / So sánh, từng panel, Ẩn file Identical, Khôi phục bố cục |
 | **Cài đặt** | Cài đặt…, Policy Code Check…, Quy tắc Compare…, Tùy chọn report… (mở hộp thoại ở trang tương ứng), Ngôn ngữ, Theme |
 | **Trợ giúp** | Hướng dẫn sử dụng, Ghi chú phát hành (English), Giới thiệu |
 
@@ -156,28 +156,29 @@ Mở thư mục, So sánh với Git và Xuất report chỉ nằm trong menu **F
 | `Ctrl+Home` / `Ctrl+End` | Change đầu / cuối trong file |
 | `Ctrl+F`, `F3` / `Shift+F3` | Tìm, kết quả sau / trước |
 | `Ctrl+E` | Export HTML |
-| `Ctrl+O` / `Ctrl+G` | Mở thư mục / So sánh với Git |
-| `Ctrl+1` / `Ctrl+2` | View So sánh / Code Check |
+| `Ctrl+Shift+O` / `Ctrl+O` / `Ctrl+G` | Mở thư mục / Mở các thư mục / So sánh với Git |
+| `F5` | Chạy: kiểm tra lại, và so sánh lại khi đã mở hai nguồn |
+| `Ctrl+1` / `Ctrl+2` | View Code Check / So sánh |
 | `Ctrl+,` | Cài đặt |
 | `Ctrl+Q` | Thoát |
 | `F1` | Mở hướng dẫn offline |
 
 ### Một workspace: view So sánh và Code Check
 
-So sánh và Code Check dùng chung một cửa sổ. Thanh chuyển dưới menu (hoặc **Xem**, `Ctrl+1` / `Ctrl+2`) đưa một view lên trước:
+Code Check và So sánh dùng chung một cửa sổ; Code Check là view mặc định. Thanh chuyển dưới menu (hoặc **Xem**, `Ctrl+1` / `Ctrl+2`) đưa một view lên trước, và **Chạy** (`F5`) bên cạnh để kiểm tra lại:
 
 - **So sánh**: phần diff, cùng các panel **Cây file** và **Thay đổi chính**. Regeneration advisory nằm trong HTML report và output terminal.
-- **Code Check**: danh sách finding với **Auto Fix** và **Hoàn tác**, cùng các panel **Check setup** và **Bằng chứng**.
+- **Code Check**: danh sách finding với **Auto Fix** và **Hoàn tác**, cùng panel **Bằng chứng**.
 
 Mỗi panel có thể đóng, di chuyển, tách nổi hoặc gộp tab, và menu **Xem** bật/tắt bất kỳ panel nào ở cả hai view, ví dụ đặt **Bằng chứng** cạnh diff. Mỗi view tự nhớ bố cục của mình, kể cả cho lần mở sau; **Xem → Khôi phục bố cục** đưa view hiện tại về mặc định.
 
-Chọn **Code Check** để kiểm tra một snapshot CURRENT độc lập với Compare; không cần BASELINE:
+Code Check kiểm tra một snapshot CURRENT; không cần BASELINE:
 
-1. Code Check tự điền thư mục CURRENT từ Compare nếu có. Chọn hoặc thả thư mục hay ZIP khác trong **Check setup** để dùng nguồn riêng trong phiên làm việc. Xóa ô nguồn rồi chuyển lại Code Check để dùng lại CURRENT từ Compare.
-2. Trong **Cài đặt → Policy Code Check…**, sửa các mẫu policy, mức độ rule, ánh xạ hàm và ngoại lệ theo phạm vi bằng các ô tương tác; hoặc chọn file YAML/JSON để nhập nội dung. Bấm **Lưu** để áp dụng policy đã sửa. Trong **Điều chỉnh phạm vi**, nhập glob loại trừ (mỗi dòng một mẫu) và regex bổ sung để bỏ qua Port. Bấm **Lưu phạm vi làm mặc định** để ghi nhớ hai trường này.
-3. Chọn **Run Code Check**. Lọc theo loại kết quả hoặc nội dung. Chọn một dòng để xem lý do và vị trí nguồn.
+1. Mở một thư mục hoặc ZIP (**File → Mở thư mục…**, **Mở ZIP…**, thả vào cửa sổ hoặc **Nguồn gần đây**). Code Check chạy ngay; mở nguồn khác trong lúc đang chạy thì nguồn mới được kiểm tra ngay sau đó.
+2. Trong **Cài đặt → Policy Code Check…**, sửa các mẫu policy, mức độ rule, ánh xạ hàm và ngoại lệ theo phạm vi bằng các ô tương tác; hoặc chọn file YAML/JSON để nhập nội dung. Trong **Phạm vi**, nhập glob loại trừ (mỗi dòng một mẫu) và regex bỏ qua Port. Bấm **Lưu** để áp dụng và chạy lại check.
+3. Lọc theo loại kết quả hoặc nội dung. Chọn một dòng để xem lý do và vị trí nguồn.
 
-**Findings** liệt kê rule lỗi, cảnh báo, mục chưa kiểm tra hoặc bị bỏ qua, finding bị skip và ngoại lệ theo phạm vi, kèm vị trí nguồn. **Coverage & policy** hiển thị call đã check, phạm vi và setting áp dụng. Hai view giữ input và kết quả khi chuyển qua lại. Chạy lại check sau khi đổi input. Xem [Consistency check](#consistency-check) để biết rule và giới hạn coverage dùng chung cho CLI/GUI.
+**Findings** liệt kê rule lỗi, cảnh báo, mục chưa kiểm tra hoặc bị bỏ qua, finding bị skip và ngoại lệ theo phạm vi, kèm vị trí nguồn. **Coverage & policy** hiển thị call đã check, phạm vi và setting áp dụng. Hai view giữ kết quả khi chuyển qua lại. Xem [Consistency check](#consistency-check) để biết rule và giới hạn coverage dùng chung cho CLI/GUI.
 
 ### Auto Fix
 

@@ -41,8 +41,8 @@ Compare a BASELINE with CURRENT and review their differences.
 The **Settings** menu switches language and theme directly and opens the
 Settings dialog, which imports/exports YAML config. Import edits a draft; Save
 applies it and remembers it for the next launch. **View** switches between
-Compare (**Ctrl+1**) and Code Check (**Ctrl+2**). **Help** holds this guide,
-the release notes and About.
+Code Check (**Ctrl+1**), the default view, and Compare (**Ctrl+2**). **Help**
+holds this guide, the release notes and About.
 
 **Modified**, **Added** and **Deleted** need review. **Comment** and
 **Unimportant** contain only comments or generator noise. **Not compared**
@@ -53,19 +53,18 @@ artifacts worth checking) appear in the HTML report and the terminal output.
 
 Check one CURRENT snapshot against its AUTOSAR declarations, without a baseline.
 
-1. Switch to the **Code Check** view (**Ctrl+2**). Its **Check setup** panel
-   prefills the CURRENT folder from Compare when available. You can select or
-   drop another folder or ZIP. Clear the source and switch back to Code Check
-   to use Compare's CURRENT again.
+1. Choose **File → Open folder…** (**Ctrl+Shift+O**) or **Open ZIP…**, or drop
+   one folder or ZIP onto the window: Code Check runs at once. Opening two
+   folders (**Open folders…**, or dropping two) or a **Git compare…** checks
+   CURRENT and compares too; the findings come first.
 2. In **Settings → Code Check policy…**, edit policy patterns, rule severities,
-   function mappings and scoped exceptions in their fields, or import a policy
-   file. Save to reuse the edited policy next time. Under
-   **Scope overrides**, enter excluded file globs (one per line) or an
-   additional ignored-port regex. Select **Save scope as default** to keep them.
-3. Select **Run Code Check**. Filter **Findings** by result type or search text,
-   then select a row to read its reason and source context.
+   function mappings and scoped exceptions, or import a policy file. Under
+   **Scope**, enter excluded file globs (one per line) and an ignored-port
+   regex. Saving reruns the check.
+3. Filter **Findings** by result type or search text, then select a row to read
+   its reason and source context. **Run** (**F5**) checks again.
 4. Open **Coverage & policy** to review checked calls, scope and applied
-   settings. Run the check again after changing inputs.
+   settings.
 
 | Result | Meaning |
 |---|---|
@@ -133,8 +132,8 @@ GUIDE_VI = """
 
 Menu **Cài đặt** đổi ngôn ngữ và theme trực tiếp, và mở hộp thoại Cài đặt để
 nhập/xuất config YAML. Bấm **Lưu** để áp dụng ngay và ghi nhớ cho lần mở sau.
-**Xem** chuyển giữa So sánh (**Ctrl+1**) và Code Check (**Ctrl+2**). **Trợ giúp**
-chứa hướng dẫn này, ghi chú phát hành và Giới thiệu.
+**Xem** chuyển giữa Code Check (**Ctrl+1**), view mặc định, và So sánh (**Ctrl+2**).
+**Trợ giúp** chứa hướng dẫn này, ghi chú phát hành và Giới thiệu.
 
 **Modified**, **Added** và **Deleted** cần review. **Comment** và
 **Unimportant** chỉ chứa thay đổi comment hoặc generator noise.
@@ -145,18 +144,17 @@ artifact liên quan nên kiểm tra) nằm trong HTML report và output terminal
 
 Đối chiếu một bản CURRENT với khai báo AUTOSAR tương ứng.
 
-1. Chuyển sang view **Code Check** (**Ctrl+2**). Panel **Check setup** tự điền
-   thư mục CURRENT từ Compare nếu có. Bạn có thể chọn hoặc thả thư mục hay ZIP
-   khác. Để dùng lại CURRENT từ Compare, xóa ô nguồn rồi chuyển lại Code Check.
-2. Trong **Cài đặt → Policy Code Check…**, chỉnh các mẫu, rule, ánh xạ hàm và ngoại lệ
-   bằng các ô tương tác, hoặc nhập file policy YAML/JSON. Bấm **Lưu** để dùng
-   policy đã sửa lần sau. Trong **Điều chỉnh phạm vi**, nhập glob loại trừ
-   (mỗi dòng một mẫu) hoặc regex bổ sung để bỏ qua
-   Port. Chọn **Lưu phạm vi làm mặc định** để giữ các giá trị đó.
-3. Chọn **Chạy Code Check**. Lọc **Finding** theo loại kết quả hoặc tìm kiếm,
-   rồi chọn một dòng để xem lý do và ngữ cảnh source.
+1. Chọn **File → Mở thư mục…** (**Ctrl+Shift+O**) hoặc **Mở ZIP…**, hoặc thả một
+   thư mục hay ZIP vào cửa sổ: Code Check chạy ngay. Mở hai thư mục
+   (**Mở các thư mục…**, hoặc thả hai thư mục) hay **So sánh với Git…** sẽ kiểm tra
+   CURRENT và so sánh luôn; danh sách finding hiện trước.
+2. Trong **Cài đặt → Policy Code Check…**, chỉnh các mẫu, rule, ánh xạ hàm và ngoại lệ,
+   hoặc nhập file policy. Trong **Phạm vi**, nhập glob loại trừ (mỗi dòng một mẫu)
+   và regex bỏ qua Port. Bấm **Lưu** sẽ chạy lại check.
+3. Lọc **Finding** theo loại kết quả hoặc tìm kiếm, rồi chọn một dòng để xem lý do
+   và ngữ cảnh source. **Chạy** (**F5**) kiểm tra lại.
 4. Mở **Coverage & policy** để xem các RTE call đã kiểm tra, phạm vi và
-   cấu hình đã áp dụng. Chạy lại sau khi thay đổi input.
+   cấu hình đã áp dụng.
 
 | Kết quả | Ý nghĩa |
 |---|---|
