@@ -181,8 +181,7 @@ def _window(tmp_path, name):
 
 
 def _run(page, wait_for, settled, source):
-    page.source.setText(str(source))
-    page.run_button.click()
+    page.set_source(str(source))
     wait_for(settled)
 
 
@@ -305,7 +304,7 @@ def test_qt_write_blocks_other_work_and_recovery_keeps_undo(codegen_layout, tmp_
         wait_for(entered.is_set)
         # while it writes: Compare, a new check and closing all wait
         assert not window.compare_page.isEnabled()
-        assert not page.run_button.isEnabled()
+        assert not page.can_run() and not window.act_run.isEnabled()
         assert not window.close()
         release.set()
         wait_for(lambda: page.write_worker is None and window.isEnabled())
@@ -350,8 +349,8 @@ def test_qt_settings_change_during_a_write_does_not_break_it(codegen_layout, tmp
         staged = page.auto_fix.assessment.sources.staged
         page.auto_fix_button.click()
         wait_for(entered.is_set)
-        # the inputs that would make the check stale wait for the write
-        assert not page.scope.isEnabled() and not page.inputs.isEnabled()
+        # nothing that would change the source runs while it writes
+        assert not window.act_open_folder.isEnabled() and not window.act_run.isEnabled()
         # a Settings change (or any invalidation) must not delete the staged
         # Source the writer still reads
         page.invalidate_check()
@@ -359,7 +358,7 @@ def test_qt_settings_change_during_a_write_does_not_break_it(codegen_layout, tmp
         assert staged.exists()
         release.set()
         wait_for(lambda: settled() and page.check.status == "PASS")
-        assert page.scope.isEnabled() and page.inputs.isEnabled()
+        assert window.act_open_folder.isEnabled()
         assert page.undo_button.isEnabled()
         assert not staged.exists()
     finally:
@@ -392,7 +391,7 @@ def test_qt_undo_restores_the_folder_it_wrote_even_after_another_check(codegen_l
         assert [Path(w).resolve() for w in written] == [layout["master"].resolve()] * 2
         # the restored folder is shown again, with a current (not stale) result
         assert Path(page.context.source) == layout["current"].resolve()
-        assert Path(page.source.text()) == layout["current"].resolve()
+        assert Path(page.source_path) == layout["current"].resolve()
         assert page.check.status == "FAIL"
     finally:
         wait_for(lambda: page.write_worker is None and page.fix_worker is None
@@ -418,8 +417,7 @@ def test_qt_close_while_planning_waits_and_cleans_up(codegen_layout, tmp_path, m
         return result
 
     monkeypatch.setattr(fix_suggestions, "assess_auto_fix", slow_assess)
-    page.source.setText(str(layout["current"]))
-    page.run_button.click()
+    page.set_source(str(layout["current"]))
     try:
         wait_for(started.is_set)
         assert page.fix_worker is not None

@@ -169,7 +169,6 @@ VI = {
     'Codegen output: {} (searched {} folders around CURRENT)': 'Thư mục codegen: {} (đã dò {} thư mục quanh CURRENT)',
     'Find Master and the generated Source ARXML from the last Code Check.':
         'Tìm Master và Source ARXML đã generate từ lần Code Check gần nhất.',
-    'Run Code Check on a working folder first.': 'Hãy chạy Code Check trên thư mục làm việc trước.',
     'Generated ARXML could not be located: {}': 'Không tìm được ARXML đã generate: {}',
     'Looking for the generated ARXML…': 'Đang tìm ARXML đã generate…',
     'ARXML repair': 'Sửa ARXML',
@@ -238,9 +237,7 @@ VI = {
     'Choose a folder or a .zip…': 'Chọn thư mục hoặc file ZIP…',
     'Browse…': 'Duyệt…',
     'Folder': 'Thư mục',
-    'Folder…': 'Thư mục…',
     'Zip…': 'ZIP…',
-    'ZIP…': 'ZIP…',
     'Select the {} folder': 'Chọn thư mục {}',
     'Select the {} zip': 'Chọn file ZIP cho {}',
     'Zip artifact (*.zip)': 'File ZIP (*.zip)',
@@ -295,30 +292,16 @@ VI = {
     'Working tree · {}': 'Working tree · {}',
     'Includes uncommitted changes in {}': 'Bao gồm thay đổi chưa commit trong {}',
     'Code Check': 'Code Check',
-    'Check setup': 'Thiết lập Code Check',
-    'CURRENT folder': 'Thư mục CURRENT',
-    'CURRENT ZIP': 'File ZIP của CURRENT',
     'CURRENT folder or ZIP': 'Thư mục hoặc file ZIP của CURRENT',
-    'Select or drop a folder / ZIP': 'Chọn hoặc thả thư mục / ZIP',
     'Policy config (optional YAML / JSON)': 'Policy config (YAML / JSON, tùy chọn)',
     'Built-in defaults': 'Cấu hình mặc định',
     'Choose config…': 'Chọn config…',
-    'Save scope as default': 'Lưu phạm vi làm mặc định',
-    'Remember these scope overrides for the next launch.':
-        'Ghi nhớ các điều chỉnh phạm vi cho lần mở sau.',
-    'Code Check scope saved.': 'Đã lưu phạm vi mặc định cho Code Check.',
-    'Code Check scope could not be saved.': 'Không thể lưu phạm vi mặc định cho Code Check.',
     'Code Check policy': 'Policy cho Code Check',
     'Policy files (*.yaml *.yml *.json);;All files (*)':
         'File policy (*.yaml *.yml *.json);;Tất cả file (*)',
-    'Scope overrides (optional)': 'Điều chỉnh phạm vi (tùy chọn)',
     'Excluded globs, one per line': 'Glob loại trừ, mỗi dòng một mẫu',
-    'Additional ignored-port regex': 'Regex bổ sung để bỏ qua Port',
     'Exclude': 'Loại trừ',
     'Ignore ports': 'Bỏ qua Port',
-    'Run Code Check': 'Chạy Code Check',
-    'Choose a source and run Code Check to see findings and coverage.':
-        'Chọn nguồn và chạy Code Check để xem finding và coverage.',
     'All results': 'Mọi kết quả',
     'Filter by rule, file, runnable or API…': 'Lọc theo rule, file, Runnable hoặc API…',
     'No results yet': 'Chưa có kết quả',
@@ -430,6 +413,17 @@ VI = {
     'Auto Fix can fix this.': 'Auto Fix sửa được lỗi này.',
     'Auto Fix': 'Auto Fix',
     'Undo': 'Hoàn tác',
+    'Scope': 'Phạm vi',
+    'Ignored-port regex': 'Regex bỏ qua Port',
+    'Open folder…': 'Mở thư mục…',
+    'Open ZIP…': 'Mở ZIP…',
+    'Open one CURRENT folder and check it.': 'Mở một thư mục CURRENT và kiểm tra nó.',
+    'Open one CURRENT ZIP and check it.': 'Mở một file ZIP CURRENT và kiểm tra nó.',
+    'Run': 'Chạy',
+    'Run Code Check again, and Compare when two sources are open.':
+        'Chạy lại Code Check, và So sánh khi đã mở hai nguồn.',
+    'Open a folder or ZIP (File menu, or drop it here) to check it.':
+        'Mở thư mục hoặc ZIP (menu File, hoặc thả vào đây) để kiểm tra.',
     'Suggested fix': 'Đề xuất sửa',
     'Auto Fix ({})': 'Auto Fix ({})',
     'Fix every codegen error at once, then check again.':
@@ -504,6 +498,5 @@ VI = {
     'Recent sources could not be saved.': 'Không lưu được danh sách nguồn gần đây.',
     # inline ARXML repair in Code Check
     'Preview the fix again: its inputs changed.': 'Hãy xem trước bản sửa lại: dữ liệu đầu vào đã thay đổi.',
-    'Run Code Check again before applying a repair.': 'Chạy lại Code Check trước khi áp dụng bản sửa.',
     'Preview the fix again: Code Check ran again.': 'Hãy xem trước bản sửa lại: Code Check vừa chạy lại.',
 }

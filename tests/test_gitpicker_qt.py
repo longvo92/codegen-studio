@@ -141,7 +141,8 @@ class TestGitPicker(unittest.TestCase):
         win.views.setCurrentIndex(1)
         win._open_recent(entry)
         self.wait(lambda: win._git_worker is None and bool(win._raw_results))
-        self.assertIs(win.views.currentWidget(), win.compare_page)
+        # findings first; the Git CURRENT is checked as well as compared
+        self.assertIs(win.views.currentWidget(), win.code_check)
         self.assertEqual(win._raw_results['model.c']['status'], 'real-change')
         self.assertEqual(win.window_state.recent[0], entry)
 

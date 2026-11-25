@@ -96,6 +96,30 @@ class TestWindowState(unittest.TestCase):
         self.assertTrue(state.save())
         self.assertEqual(WindowState(path).error, '')
 
+    def test_single_folder_recent_entries_round_trip(self):
+        from compare_tool.qtviewer.shell import (entry_available, entry_label, entry_tooltip,
+                                                 folder_entry)
+        path = Path(self.tmp.name) / 'state.json'
+        folder = Path(self.tmp.name) / 'P'
+        folder.mkdir()
+        state = WindowState(path)
+        state.add_recent(folder_entry(folder))
+        state.add_recent(folder_entry(folder))          # one entry per folder
+        self.assertTrue(state.save())
+        loaded = WindowState(path)
+        self.assertEqual(loaded.recent, [{'kind': 'folder', 'path': str(folder)}])
+        entry = loaded.recent[0]
+        self.assertEqual(entry_label(entry, lambda t, *a: t), 'P')
+        self.assertEqual(entry_tooltip(entry), str(folder))
+        self.assertTrue(entry_available(entry))
+        folder.rmdir()
+        self.assertFalse(entry_available(entry))
+        # an unknown or broken entry is dropped on load, never crashes it
+        path.write_text(json.dumps({'version': 1, 'recent': [
+            {'kind': 'folder'}, {'kind': 'mystery', 'path': 'x'},
+            {'kind': 'folder', 'path': str(folder)}]}), encoding='utf-8')
+        self.assertEqual(WindowState(path).recent, [{'kind': 'folder', 'path': str(folder)}])
+
     def test_tool_geometry_round_trips_and_bad_tools_reset_the_state(self):
         path = self.dir / STATE_FILE
         state = WindowState(path)
@@ -169,10 +193,11 @@ class TestShellWindow(unittest.TestCase):
         self.assertEqual([m.title() for m in (file_, view, settings, help_)],
                          ['File', 'View', 'Settings', 'Help'])
         self.assertEqual([a for a in file_.actions() if not a.isSeparator() and not a.menu()],
-                         [win.act_open, win.act_git, win.act_export, win.act_quit])
+                         [win.act_open_folder, win.act_open_zip, win.act_open, win.act_git,
+                          win.act_export, win.act_quit])
         self.assertIs(next(a for a in file_.actions() if a.menu()).menu(), win.recent_menu)
         self.assertEqual([a for a in view.actions() if not a.isSeparator()],
-                         [win.act_view_compare, win.act_view_check,
+                         [win.act_view_check, win.act_view_compare,
                           *(dock.toggleViewAction() for dock in win.docks),
                           win.act_hide_identical, win.act_reset_layout])
         self.assertEqual([a.menu().title() for a in settings.actions() if a.menu()],
@@ -188,14 +213,14 @@ class TestShellWindow(unittest.TestCase):
 
     def test_view_switches_workspaces_and_keeps_checks_in_sync(self):
         win = self.window()
-        self.assertTrue(win.act_view_compare.isChecked())
-        win.act_view_check.trigger()
-        self.assertIs(win.views.currentWidget(), win.code_check)
-        self.assertFalse(win.act_view_compare.isChecked())
+        self.assertTrue(win.act_view_check.isChecked())   # Code Check is the default view
+        win.act_view_compare.trigger()
+        self.assertIs(win.views.currentWidget(), win.compare_page)
+        self.assertFalse(win.act_view_check.isChecked())
         self.assertEqual(win.views.count(), 2)
         self.assertFalse(hasattr(win, 'arxml_window'))   # no ARXML Handler window any more
         win.views.setCurrentIndex(0)
-        self.assertTrue(win.act_view_compare.isChecked())
+        self.assertTrue(win.act_view_check.isChecked())
 
     def test_language_from_menu_retranslates_and_saves_only_that_key(self):
         win = self.window(exclude=['*.launch'])
@@ -245,6 +270,11 @@ class TestShellWindow(unittest.TestCase):
         old, new = str(DEMO / 'old'), str(DEMO / 'new')
         first = self.window(old, new)
         _settle(self.app, first)
+        # opening a pair checks its CURRENT too; close once that is done
+        deadline = time.monotonic() + 30
+        while (first.code_check.is_running() or first.code_check.fix_worker is not None)                 and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.01)
         self.assertEqual(first.window_state.recent, [folders_entry(old, new)])
         first.close()
         state = json.loads((self.path.parent / STATE_FILE).read_text(encoding='utf-8'))
@@ -263,7 +293,9 @@ class TestShellWindow(unittest.TestCase):
         second.views.setCurrentIndex(1)
         entries[1].trigger()
         _settle(self.app, second)
-        self.assertIs(second.views.currentWidget(), second.compare_page)
+        # reopening a pair shows its Findings first, and compares it too
+        self.assertIs(second.views.currentWidget(), second.code_check)
+        self.assertEqual(second.code_check.source_path, new)
         self.assertEqual((second.old, second.new), (old, new))
         self.assertTrue(second._raw_results)
         second.act_clear_recent.trigger()

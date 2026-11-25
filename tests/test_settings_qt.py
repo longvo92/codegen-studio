@@ -81,7 +81,7 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(self.store.allKeys(), [])
         self.edit_dialog(win, QDialogButtonBox.Save)
         self.assertEqual(win.act_settings.text(), 'Cài đặt…')
-        self.assertEqual(win.view_tabs.tabText(0), 'So sánh')
+        self.assertEqual(win.view_tabs.tabText(1), 'So sánh')
         self.assertEqual(win.show_comment.text(), 'Comment')
         self.assertEqual(win.show_unimportant.text(), 'Unimportant')
         self.assertEqual(win._prefs, Preferences('vi', theme.DARK, True, True, False))
@@ -147,7 +147,7 @@ class TestSettings(unittest.TestCase):
 
     def test_settings_is_shared_by_both_workspaces(self):
         win = self.window()
-        win.views.setCurrentIndex(1)
+        win.views.setCurrentIndex(0)
         self.edit_dialog(win, QDialogButtonBox.Save)
         self.assertIs(win.views.currentWidget(), win.code_check)
         dialog = SettingsDialog(win, win._prefs, win._text)
@@ -278,10 +278,16 @@ class TestSettings(unittest.TestCase):
         with mock.patch('compare_tool.config.settings_path', return_value=path):
             win = MainWindow()
         self.addCleanup(win.close)
-        win.code_check.excludes.setPlainText('*.bak')
-        win.code_check.save_defaults.click()
+
+        def edit_scope(dialog):
+            dialog.check_exclude.setPlainText('*.bak')
+            return 1
+
+        with mock.patch.object(SettingsDialog, 'exec', edit_scope), \
+                mock.patch('compare_tool.qtviewer.app.QMessageBox.warning') as warning:
+            win.act_settings.trigger()
+        warning.assert_called_once()   # recovery required before saving
         self.assertEqual(path.read_bytes(), original)
-        self.assertEqual(win.code_check.defaults_status.text(), 'Code Check scope could not be saved.')
 
         dialog = SettingsDialog(win, win._prefs, win._text, config=win._config)
         with mock.patch('compare_tool.qtviewer.settings.QFileDialog.getSaveFileName',
@@ -293,13 +299,11 @@ class TestSettings(unittest.TestCase):
 
         def restore(dialog):
             dialog._restore_defaults()
+            dialog.check_exclude.setPlainText('*.bak')
             return 1
 
         with mock.patch.object(SettingsDialog, 'exec', restore):
             win.act_settings.trigger()
-        self.assertEqual(app_config.load(path), app_config.defaults())
-        win.code_check.excludes.setPlainText('*.bak')
-        win.code_check.save_defaults.click()
         self.assertEqual(app_config.load(path)['code_check']['exclude'], ['*.bak'])
 
     def test_policy_editor_round_trip_lists_rules_mappings_and_exceptions(self):
@@ -401,40 +405,40 @@ class TestSettings(unittest.TestCase):
                 store.sync()
         self.assertEqual(store.config['appearance']['language'], old)
 
-    def test_code_check_scope_has_one_editor_and_settings_keeps_run_override(self):
+    def test_code_check_scope_lives_in_settings_and_reruns_the_check(self):
         path = Path(self.tmp.name) / 'settings.yaml'
         with mock.patch('compare_tool.qtviewer.settings.QSettings') as legacy:
             legacy.return_value.allKeys.return_value = []
             self.store = YamlSettings(path)
         win = self.window()
-        win.code_check.excludes.setPlainText('session/*.c')
-        win.code_check.ignore.setText('^Session_')
+        self.assertFalse(hasattr(win.code_check, 'excludes'))   # no editor on the screen
         dialog = SettingsDialog(win, win._prefs, win._text, config=win._config)
         self.addCleanup(dialog.close)
-        self.assertFalse(hasattr(dialog, 'scope'))
-        self.assertFalse(hasattr(dialog, 'ignore'))
-        self.edit_dialog(win, QDialogButtonBox.Save)
-        self.assertEqual(win.code_check.excludes.toPlainText(), 'session/*.c')
-        self.assertEqual(win.code_check.ignore.text(), '^Session_')
-        self.assertEqual(app_config.load(path)['code_check']['exclude'], [])
-        win.code_check.save_defaults.click()
-        self.assertEqual(win._config['code_check']['exclude'], ['session/*.c'])
-        self.assertEqual(win._config['code_check']['ignore_regex'], '^Session_')
+        self.assertTrue(dialog.check_scope.isVisibleTo(dialog) or not dialog.isVisible())
 
-        imported = app_config.defaults()
-        imported['code_check']['exclude'] = ['imported/*.h']
-        imported['code_check']['ignore_regex'] = '^Imported_'
+        def edit_scope(dialog):
+            dialog.check_exclude.setPlainText('session/*.c\n')
+            dialog.check_ignore.setText('^Session_')
+            return 1
 
-        def accept_import(dialog):
-            dialog._load_fields(imported)
-            dialog._replaced_config = True
-            return 1  # QDialog.Accepted
-
-        with mock.patch.object(SettingsDialog, 'exec', accept_import):
+        with mock.patch.object(SettingsDialog, 'exec', edit_scope), \
+                mock.patch.object(win.code_check, 'run') as rerun:
             win.act_settings.trigger()
-        self.assertEqual(win.code_check.excludes.toPlainText(), 'imported/*.h')
-        self.assertEqual(win.code_check.ignore.text(), '^Imported_')
-        self.assertEqual(app_config.load(path)['code_check']['exclude'], ['imported/*.h'])
+        rerun.assert_called_once()
+        saved = app_config.load(path)['code_check']
+        self.assertEqual((saved['exclude'], saved['ignore_regex']), (['session/*.c'], '^Session_'))
+        self.assertEqual(win.code_check.input_context().exclude, ('session/*.c',))
+        self.assertEqual(win.code_check.input_context().ignore, '^Session_')
+
+        def bad_regex(dialog):
+            dialog.check_ignore.setText('[')
+            return 1
+
+        with mock.patch.object(SettingsDialog, 'exec', bad_regex), \
+                mock.patch('compare_tool.qtviewer.app.QMessageBox.warning') as warning:
+            win.act_settings.trigger()
+        warning.assert_called_once()
+        self.assertEqual(app_config.load(path)['code_check']['ignore_regex'], '^Session_')
 
     def test_release_notes_show_only_dated_sections(self):
         changelog = ('# Changelog\n\n## [Unreleased]\n\nPending\n\n'

@@ -254,7 +254,23 @@ class SettingsDialog(QDialog):
         policy_layout.addLayout(row)
         code_tab = QWidget()
         code_layout = QVBoxLayout(code_tab)
-        # where Suggested fix finds the generated ARXML, and the XSD it writes
+        # what Code Check reads: excluded files and ignored ports (YAML
+        # code_check.exclude / ignore_regex); changing them reruns the check
+        self.check_scope = QGroupBox(tr('Scope'))
+        scope_form = QFormLayout(self.check_scope)
+        self.check_exclude = QPlainTextEdit('\n'.join(self._config['code_check']['exclude']))
+        self.check_exclude.setPlaceholderText(tr('Excluded globs, one per line'))
+        self.check_exclude.setMaximumHeight(72)
+        self.check_ignore = QLineEdit(self._config['code_check']['ignore_regex'])
+        self.check_ignore.setPlaceholderText(tr('Ignored-port regex'))
+        self.check_ignore.setClearButtonEnabled(True)
+        for title, field in (('Exclude', self.check_exclude), ('Ignore ports', self.check_ignore)):
+            label = QLabel(tr(title))
+            label.setBuddy(field)
+            scope_form.addRow(label, field)
+        self.check_scope.setVisible(config is not None)
+        code_layout.addWidget(self.check_scope)
+        # where Auto Fix finds the generated ARXML, and the XSD it writes
         # against; a section of its own, so changing it never stales a check
         self.repair = QGroupBox(tr('ARXML repair'))
         repair_form = QFormLayout(self.repair)
@@ -379,6 +395,9 @@ class SettingsDialog(QDialog):
                                 check_consistency=self.check_consistency.isChecked(),
                                 custom_rules=json.loads(self.rules.toPlainText()))
         value['code_check']['policy'] = self.policy_editor.policy()
+        value['code_check'].update(
+            exclude=[x.strip() for x in self.check_exclude.toPlainText().splitlines() if x.strip()],
+            ignore_regex=self.check_ignore.text().strip())
         value['repair'].update(codegen_root=self.codegen_root.text().strip(),
                                xsd=self.repair_xsd.text().strip())
         value['report'].update(theme=self.report_theme.currentData(), enabled=self.report_enabled.isChecked(),
@@ -396,6 +415,8 @@ class SettingsDialog(QDialog):
         self.rules.setPlainText(json.dumps(value['compare']['custom_rules'], indent=2))
         self.policy.clear()
         self.policy_editor.set_policy(value['code_check']['policy'])
+        self.check_exclude.setPlainText('\n'.join(value['code_check']['exclude']))
+        self.check_ignore.setText(value['code_check']['ignore_regex'])
         self.codegen_root.setText(value['repair']['codegen_root'])
         self.repair_xsd.setText(value['repair']['xsd'])
         self.report_theme.setCurrentIndex(self.report_theme.findData(value['report']['theme']))

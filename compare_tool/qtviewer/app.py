@@ -42,15 +42,17 @@ from .settings import (SettingsDialog, load_code_check_defaults, load_preference
 from .icons import ACCENT, TINT, app_icon, icon, std_icon
 from .gitpicker import GitComparison, pick_commit, ref_label
 from .pickers import pick_folders
-from .shell import AppShell, folders_entry, git_entry
+from .shell import AppShell, folder_entry, folders_entry, git_entry
 from .summary import SummaryPanel
 from .tree import (STATUS, build_nodes, filter_nodes, move_tooltip,
                    status_color)
 from .worker import ScanWorker, TaskWorker
 
 REL_ROLE = Qt.UserRole      # a FILE row's relative path (folders: None)
-LAYOUT_VERSION = 3          # QMainWindow.saveState version of a view's docks
-VIEW_KEYS = ('compare', 'check')
+LAYOUT_VERSION = 4          # QMainWindow.saveState version of a view's docks
+# Code Check first: it is the default view; Compare is the second
+CHECK_VIEW, COMPARE_VIEW = 0, 1
+VIEW_KEYS = ('check', 'compare')
 STATUS_ROLE = Qt.UserRole + 2
 PATH_ROLE = Qt.UserRole + 1  # relative path of any row, file or folder
 
@@ -236,7 +238,7 @@ class MainWindow(AppShell):
         v.addWidget(self.diff, 1)
         self.compare_page = central
         # Code Check is the one ARXML writer: its Auto Fix and Undo buttons
-        self.code_check = CodeCheckPage(lambda: self.new, self, self._text, settings=self._settings,
+        self.code_check = CodeCheckPage(self, self._text, settings=self._settings,
                                         may_check=lambda: not (self._arxml_writing() or
                                                                getattr(self, '_close_pending', False)),
                                         temporary_source=self._temporary_source,
@@ -250,14 +252,14 @@ class MainWindow(AppShell):
         # are in front; each view keeps its own dock layout.
         self.views = QStackedWidget()
         self.views.setObjectName('workspaces')
-        self.views.addWidget(central)
         self.views.addWidget(self.code_check)
+        self.views.addWidget(central)
         self.setCentralWidget(self.views)
         self.view_tabs = QTabBar()
         self.view_tabs.setObjectName('workspaceModes')
         self.view_tabs.setExpanding(False)
         self.view_tabs.setDrawBase(False)
-        for i, name in enumerate(('Compare', 'Code Check')):
+        for i, name in enumerate(('Code Check', 'Compare')):
             self.view_tabs.addTab('')
             self._text.bind(self.view_tabs.setTabText, name, i)
         self.view_tabs.currentChanged.connect(self._show_workspace)
@@ -267,6 +269,14 @@ class MainWindow(AppShell):
         self.view_bar.setFloatable(False)
         self.view_bar.toggleViewAction().setVisible(False)
         self.view_bar.addWidget(self.view_tabs)
+        # Run: check the current source again, and compare when two are open
+        self.act_run = QAction(self)
+        self._text.bind(self.act_run.setText, 'Run')
+        self._text.bind(self.act_run.setToolTip,
+                        'Run Code Check again, and Compare when two sources are open.')
+        self.act_run.setShortcut('F5')
+        self.act_run.triggered.connect(self._run_all)
+        self.view_bar.addAction(self.act_run)
         self.addToolBar(Qt.TopToolBarArea, self.view_bar)
         self._view_index = None
         self._layouts = {i: self.window_state.layouts.get(key)
@@ -298,19 +308,21 @@ class MainWindow(AppShell):
         self._build_menus()
         self._restore_geometry()
         self.views.currentChanged.connect(self._switch_workspace)
-        self._switch_workspace(0)
+        self._switch_workspace(CHECK_VIEW)
         self._style_widgets()
         self.diff.set_muted_modes([self._MUTE_MODE[s] for s in self._muted_statuses()])
 
         if self.old and self.new:
             self._start_scan()
+        elif self.old:
+            # one folder on the command line: check it, nothing to compare yet
+            self._open_single(self.old)
         else:
-            # no folders yet: invite a drag & drop instead of forcing a modal
-            # file dialog on the reviewer the moment the app opens. One folder
-            # on the command line counts as OLD and waits for its NEW.
-            # the chip says the tool's state, nothing else: what to do next is
-            # on the landing screen in the middle, in bigger type
-            self.diff.show_drop_hint(self.old)
+            # no source yet: invite a drag & drop instead of forcing a modal
+            # file dialog on the reviewer the moment the app opens. The chip
+            # says the tool's state, nothing else: what to do next is on the
+            # landing screen in the middle, in bigger type
+            self.diff.show_drop_hint(None)
             self._set_state('idle', 'Ready')
 
     def _switch_workspace(self, index):
@@ -325,7 +337,7 @@ class MainWindow(AppShell):
             self._apply_default_layout(index)
         with QSignalBlocker(self.view_tabs):
             self.view_tabs.setCurrentIndex(index)
-        comparing = index == 0
+        comparing = index == COMPARE_VIEW
         writing = self._arxml_writing()
         for action in self._source_actions:
             action.setEnabled(not writing)
@@ -333,7 +345,7 @@ class MainWindow(AppShell):
             action.setEnabled(comparing and not writing)
         self.act_export.setEnabled(not writing and bool(self._raw_results))
         self._sync_view_actions()
-        self.code_check.refresh_current()
+        self._refresh_run_action()
         self._update_title()
 
     def _build_docks(self, tree_box):
@@ -352,14 +364,13 @@ class MainWindow(AppShell):
         left, right = Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea
         self.files_dock = dock('filesDock', tree_box, left)
         self.changes_dock = dock('changesDock', self.summary, left)
-        self.setup_dock = dock('checkSetupDock', self.code_check.setup_panel, left)
         self.evidence_dock = dock('evidenceDock', self.code_check.evidence_panel, right)
         for panel, title in ((self.files_dock, 'Files'), (self.changes_dock, 'Quick changes'),
-                             (self.setup_dock, 'Check setup'), (self.evidence_dock, 'Evidence')):
+                             (self.evidence_dock, 'Evidence')):
             self._text.bind(panel.setWindowTitle, title)
         self.splitDockWidget(self.files_dock, self.changes_dock, Qt.Vertical)
         self.compare_docks = (self.files_dock, self.changes_dock)
-        self.check_docks = (self.setup_dock, self.evidence_dock)
+        self.check_docks = (self.evidence_dock,)
         self.docks = self.compare_docks + self.check_docks
         # the arrangement as built -- areas, splits, nothing tabbed or floating.
         # A default layout starts from it, so a reset also undoes moves and tabs.
@@ -367,16 +378,16 @@ class MainWindow(AppShell):
 
     def _apply_default_layout(self, index):
         self.restoreState(QByteArray(self._pristine_layout), LAYOUT_VERSION)
-        for view, docks in enumerate((self.compare_docks, self.check_docks)):
+        for view, docks in ((COMPARE_VIEW, self.compare_docks), (CHECK_VIEW, self.check_docks)):
             for panel in docks:
                 panel.setFloating(False)
                 panel.setVisible(view == index)
-        if index == 0:
+        if index == COMPARE_VIEW:
             self.resizeDocks([self.files_dock], [380], Qt.Horizontal)
             self.resizeDocks([self.files_dock, self.changes_dock],
                              [560, 300], Qt.Vertical)
         else:
-            self.resizeDocks([self.setup_dock, self.evidence_dock], [300, 440], Qt.Horizontal)
+            self.resizeDocks([self.evidence_dock], [440], Qt.Horizontal)
 
     def _reset_layout(self):
         self._layouts.clear()
@@ -397,8 +408,8 @@ class MainWindow(AppShell):
             self.banner.show()
 
     def _update_title(self):
-        title = APP_NAME + ' — ' + self._text(('Compare', 'Code Check')[self.views.currentIndex()])
-        if not self.views.currentIndex() and self._compare_name is not None:
+        title = APP_NAME + ' — ' + self._text(('Code Check', 'Compare')[self.views.currentIndex()])
+        if self.views.currentIndex() == COMPARE_VIEW and self._compare_name is not None:
             title += ' — ' + self._compare_name
         self.setWindowTitle(title)
 
@@ -464,11 +475,10 @@ class MainWindow(AppShell):
                     # the save rewrote the file without the removed keys
                     self._settings_notice = ''
                     self._apply_preferences(dialog.preferences())
-                    if dialog._replaced_config:
-                        self.code_check.excludes.setPlainText('\n'.join(updated['code_check']['exclude']))
-                        self.code_check.ignore.setText(updated['code_check']['ignore_regex'])
                     if previous['code_check'] != updated['code_check']:
+                        # policy or scope changed: check again with them
                         self.code_check.invalidate_check()
+                        self.code_check.run()
                     elif previous['repair'] != updated['repair']:
                         # where the generated ARXML is, or the XSD: the check
                         # itself still stands, only its repair is found again
@@ -486,7 +496,9 @@ class MainWindow(AppShell):
                 defaults = load_code_check_defaults(self._settings)
                 policy_saved = save_code_check_defaults(
                     self._settings, defaults._replace(config_path=policy_path))
-                self.code_check.set_policy_path(policy_path)
+                if policy_path != self.code_check.policy_path:
+                    self.code_check.set_policy_path(policy_path)
+                    self.code_check.run()   # a new policy: check again with it
                 self._apply_preferences(prefs)
                 if not (saved and policy_saved):
                     QMessageBox.warning(self, self._text('Settings'),
@@ -591,6 +603,16 @@ class MainWindow(AppShell):
         # switch. A QIcon carries baked pixels, so it cannot follow a palette
         # by itself.
         self._icon_actions = []
+        # one CURRENT, checked on its own: no baseline, nothing to compare
+        self.act_open_folder = QAction(self)
+        self._text.bind(self.act_open_folder.setText, 'Open folder…')
+        self.act_open_folder.setShortcut('Ctrl+Shift+O')
+        self._text.bind(self.act_open_folder.setToolTip, 'Open one CURRENT folder and check it.')
+        self.act_open_folder.triggered.connect(self._pick_folder)
+        self.act_open_zip = QAction(self)
+        self._text.bind(self.act_open_zip.setText, 'Open ZIP…')
+        self._text.bind(self.act_open_zip.setToolTip, 'Open one CURRENT ZIP and check it.')
+        self.act_open_zip.triggered.connect(self._pick_zip)
         self.act_open = QAction(std_icon(self, QStyle.SP_DirOpenIcon), '', self)
         self._text.bind(self.act_open.setText, 'Open folders…')
         self.act_open.setShortcut('Ctrl+O')
@@ -686,8 +708,8 @@ class MainWindow(AppShell):
         # View: the workspace in front.
         self.view_group = QActionGroup(self)
         self.view_group.setExclusionPolicy(QActionGroup.ExclusionPolicy.ExclusiveOptional)
-        self.act_view_compare = self._view_action('Compare', 'Ctrl+1', 0)
-        self.act_view_check = self._view_action('Code Check', 'Ctrl+2', 1)
+        self.act_view_check = self._view_action('Code Check', 'Ctrl+1', CHECK_VIEW)
+        self.act_view_compare = self._view_action('Compare', 'Ctrl+2', COMPARE_VIEW)
         # a display filter, so it sits in View; Comment and Unimportant are
         # compare rules and stay on the toolbar under the Files tree
         self.act_hide_identical = QAction(self)
@@ -753,16 +775,17 @@ class MainWindow(AppShell):
 
     def _sync_view_actions(self):
         index = self.views.currentIndex()
-        self.act_view_compare.setChecked(index == 0)
-        self.act_view_check.setChecked(index == 1)
+        self.act_view_check.setChecked(index == CHECK_VIEW)
+        self.act_view_compare.setChecked(index == COMPARE_VIEW)
 
     def _build_menus(self):
         """File, View, Settings and Help: every command and setting has
         one home in the menu bar. The toolbars keep only what a compare needs
         under the reviewer's hand."""
-        self._add_menu('File', (self.act_open, self.act_git, self._make_recent_menu(), None,
+        self._add_menu('File', (self.act_open_folder, self.act_open_zip, self.act_open, self.act_git,
+                                self._make_recent_menu(), None,
                                 self.act_export, None, self.act_quit))
-        self._add_menu('View', (self.act_view_compare, self.act_view_check, None,
+        self._add_menu('View', (self.act_view_check, self.act_view_compare, None,
                                 *(panel.toggleViewAction() for panel in self.docks), None,
                                 self.act_hide_identical, self.act_reset_layout))
         language = self._submenu('Language')
@@ -786,7 +809,8 @@ class MainWindow(AppShell):
         tree_box.layout().addWidget(self.compare_toolbar)
         self.compare_toolbar.addAction(self.show_comment)
         self.compare_toolbar.addAction(self.show_unimportant)
-        self._source_actions = (self.act_open, self.act_git, self.show_comment, self.show_unimportant)
+        self._source_actions = (self.act_open_folder, self.act_open_zip, self.act_open, self.act_git,
+                                self.show_comment, self.show_unimportant)
 
     def _compare_toggle(self, label, glyph, checked, tooltip):
         action = QAction(icon(glyph, checked_role='chrome-checked-fg'), label, self)
@@ -856,13 +880,14 @@ class MainWindow(AppShell):
         check = getattr(self, 'code_check', None)
         if check is not None:
             check._refresh_fix()
+            self._refresh_run_action()
 
     def _arxml_activity_changed(self):
+        self._refresh_run_action()
         writing = self.code_check.writing
         for widget in (self.compare_page,
                        *(panel.widget() for panel in self.compare_docks)):
             widget.setEnabled(not writing)
-        self.code_check.refresh_run_button()
         self._switch_workspace(self.views.currentIndex())
         if getattr(self, '_close_pending', False) and not writing:
             QTimer.singleShot(0, self.close)
@@ -893,7 +918,7 @@ class MainWindow(AppShell):
             event.ignore()
             self._close_pending = False
             self.setEnabled(True)
-            self._show_workspace(1)
+            self._show_workspace(CHECK_VIEW)
             check.resume_recheck()   # the write's recheck waited for the close
             check._refresh_fix()
             return
@@ -920,7 +945,9 @@ class MainWindow(AppShell):
     # --- folder selection ---
 
     def _pick_folders(self):
-        if self._git_worker is not None:
+        # never swap the pair under a running compare: its results would
+        # land under the new labels, and Code Check would check another CURRENT
+        if not self._may_open_recent():
             return
         # both sides in one dialog, prefilled: changing only one of them was
         # two native dialogs' worth of clicking, the second of which just
@@ -930,12 +957,80 @@ class MainWindow(AppShell):
         if picked is None:
             return
         old, new = picked
-        self._show_workspace(0)
+        # Findings first: Compare is one view switch away
+        self._show_workspace(CHECK_VIEW)
         # a side may be a .zip typed or browsed to: _use_source unpacks it and
         # labels the side, or clears the label for a plain folder
         if not (self._use_source('old', old) and self._use_source('new', new)):
             return
         self._start_scan()
+
+    def _pick_folder(self):
+        if not self._may_open_recent():
+            return
+        path = QFileDialog.getExistingDirectory(self, self._text('Open folder…'),
+                                                self.code_check.source_path or '')
+        self._front()
+        if path:
+            self._open_single(path)
+
+    def _pick_zip(self):
+        if not self._may_open_recent():
+            return
+        path, _ = QFileDialog.getOpenFileName(self, self._text('Open ZIP…'), '',
+                                              self._text('ZIP archives (*.zip);;All files (*)'))
+        self._front()
+        if path:
+            self._open_single(path)
+
+    def _open_single(self, path):
+        """One CURRENT folder or ZIP: Code Check runs on it, Compare has
+        nothing to compare and shows its landing hint."""
+        if not self._may_open_recent():
+            return
+        path = str(Path(path).resolve())
+        self.old = self.new = None
+        self._old_origin = self._new_origin = None
+        self._old_label = self._new_label = None
+        self._git_entry = None
+        self._compare_name = None
+        self._raw_results = {}
+        self.results = {}
+        self.tree.clear()
+        self.summary.set_results({})
+        self.diff.clear()
+        self.diff.set_old_label(None)
+        self.diff.set_new_label(None)
+        self.diff.show_drop_hint(None)
+        self.counts_label.clear()
+        self.act_export.setEnabled(False)
+        # a "rescan" banner belongs to the comparison that is gone
+        self.banner.setVisible(False)
+        self._banner_message = ''
+        self._show_settings_notice()
+        self._set_state('idle', 'Ready')
+        self._show_workspace(CHECK_VIEW)
+        self.code_check.set_source(path)
+        if not self._temporary_source(path) and not self._remember_source(folder_entry(path)):
+            self.statusBar().showMessage(self._text('Recent sources could not be saved.'), 5000)
+        self._update_title()
+
+    def _run_all(self):
+        """Toolbar Run: check the current source again, and compare again
+        when two sources are open."""
+        if not self.act_run.isEnabled():
+            return
+        self.code_check.run()
+        if self.old and self.new and not (self.worker and self.worker.isRunning()):
+            self._start_scan(compare_name=self._compare_name, check=False)
+
+    def _refresh_run_action(self):
+        act = getattr(self, 'act_run', None)
+        if act is not None:
+            act.setEnabled(bool(self.code_check.source_path or (self.old and self.new))
+                           and not self._arxml_writing() and self._git_worker is None
+                           and not self.code_check.is_running()
+                           and not (self.worker and self.worker.isRunning()))
 
     def _front(self):
         """Bring the window back to the front and give it focus."""
@@ -966,29 +1061,16 @@ class MainWindow(AppShell):
         if not paths:
             return
         event.acceptProposedAction()
-        if self.views.currentWidget() is self.code_check:
-            if not self.code_check.is_running():
-                self.code_check.source.setText(paths[0])
-            self._front()
-            return
-        if len(paths) >= 2:
-            if not (self._use_source('old', paths[0])
-                    and self._use_source('new', paths[1])):
-                return  # a zip failed to open; the message said why
-        elif not self.old or (self.old and self.new):
-            # first drop of a pair: OLD, and wait for the second
-            if not self._use_source('old', paths[0]):
-                return
-            self.new = None
-            self.diff.set_new_label(None)
-            self._new_label = None
-            self.diff.show_drop_hint(self.old)
-            self._set_state('idle', 'Ready')
-            self._front()
-            return
-        elif not self._use_source('new', paths[0]):
-            return
         self._front()
+        if len(paths) == 1:
+            # one folder or ZIP: Open folder -- check it, nothing to compare
+            self._open_single(paths[0])
+            return
+        # two: Open folders -- BASELINE, CURRENT in drop order
+        if (self.worker and self.worker.isRunning()) or not (
+                self._use_source('old', paths[0]) and self._use_source('new', paths[1])):
+            return  # a zip failed to open; the message said why
+        self._show_workspace(CHECK_VIEW)
         self._start_scan()
 
     # --- comparing against a commit or a zip ---
@@ -1042,7 +1124,7 @@ class MainWindow(AppShell):
         picked = pick_commit(self, start)
         self._front()
         if picked is not None:
-            self._show_workspace(0)
+            self._show_workspace(CHECK_VIEW)
             self._prepare_git_comparison(picked)
 
     def _prepare_git_comparison(self, picked=None, *, recent=None):
@@ -1123,10 +1205,12 @@ class MainWindow(AppShell):
             muted.append('ignorable-only')
         return tuple(muted)
 
-    def _start_scan(self, *, compare_name=None):
-        self.code_check.refresh_current()
+    def _start_scan(self, *, compare_name=None, check=True):
         if not (self.old and self.new) or self._arxml_writing() or self._git_worker:
             return
+        if check:
+            # Code Check runs on CURRENT beside every compare
+            self.code_check.set_source(self.new)
         if self.worker and self.worker.isRunning():
             return
         self._remember_current_sources()
@@ -1177,8 +1261,10 @@ class MainWindow(AppShell):
     def _open_recent(self, entry):
         if not self._may_open_recent():
             return
-        self._show_workspace(0)
-        if entry['kind'] == 'git':
+        self._show_workspace(CHECK_VIEW)
+        if entry['kind'] == 'folder':
+            self._open_single(entry['path'])
+        elif entry['kind'] == 'git':
             self._prepare_git_comparison(recent=entry)
         elif self._use_source('old', entry['old']) and self._use_source('new', entry['new']):
             self._start_scan()
