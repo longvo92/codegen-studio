@@ -74,6 +74,8 @@ class CodeCheckPage(QWidget):
         self.write_worker = None
         self.auto_fix = None
         self.undo_record = None
+        self._undo_context = None   # (CheckContext, policy) the undo record wrote into
+        self._pending_recheck = None   # a write's recheck skipped while closing
         self._fix_message = ''
         self.may_check = may_check
         self.may_write = may_write
@@ -605,9 +607,12 @@ class CodeCheckPage(QWidget):
                 and not self.temporary_source(self.root))
 
     def _drop_fix(self):
-        """The decision belongs to the check it was made for."""
+        """The decision belongs to the check it was made for. While a write
+        runs, the writer owns it (its staged Source is still being read) and
+        ``apply_auto_fix`` closes it when it is done."""
         if self.auto_fix is not None:
-            self.auto_fix.close()
+            if not self.writing:
+                self.auto_fix.close()
             self.auto_fix = None
         self._fix_ticket = None
 
@@ -620,7 +625,7 @@ class CodeCheckPage(QWidget):
     def _plan_fix(self):
         self._refresh_fix()
         if (self.fix_worker is not None or self.writing or self.check is None
-                or self.worker is None or self.is_running()
+                or self.worker is None or self.is_running() or not self.may_check()
                 or self._status_text == 'STALE — run again'):
             return
         context, check, root, config = self.context, self.check, self.root, self.worker.config
@@ -672,8 +677,14 @@ class CodeCheckPage(QWidget):
 
     def _start_write(self, task, action):
         self._write_action = action
-        self._write_context = (self.context, self.worker.config if self.worker else None,
-                               self.check)
+        if action == 'undo' and self._undo_context is not None:
+            # the folder the Auto Fix wrote, even if another one is shown now
+            context, config = self._undo_context
+            check = self.check if self.context == context else None
+            self._write_context = (context, config, check)
+        else:
+            self._write_context = (self.context, self.worker.config if self.worker else None,
+                                   self.check)
         self.write_worker = TaskWorker(task, self)
         self.write_worker.finished.connect(self._write_finished)
         self.write_worker.start()
@@ -688,33 +699,60 @@ class CodeCheckPage(QWidget):
         worker.deleteLater()
         # the plan is spent either way: the next decision comes from the recheck
         self._drop_fix()
+        touched = None   # the folder whose files changed, if any did
         if error is None:
+            touched = worker.result.master_folder
             if action == 'apply':
                 self.undo_record = worker.result
+                self._undo_context = (context, config)
                 self._fix_message = Message('Auto Fix changed {} ARXML file(s).',
                                             len(worker.result.changed_files))
             else:
                 self.undo_record = None
+                self._undo_context = None
                 self._fix_message = 'Auto Fix undone.'
         else:
             message = error.message if isinstance(error, AutoFixError) else Message(
                 'Auto Fix could not write: {}', error)
             result = getattr(error, 'result', None)
-            if action == 'apply' and result is not None and result.can_revert:
+            if result is not None and result.can_revert:
                 # a half-written CURRENT: Undo is the way back, keep it
+                touched = result.master_folder
                 self.undo_record = result
+                if action == 'apply':
+                    self._undo_context = (context, config)
                 message = Message('{} Use Undo to restore the files.', message)
             self._fix_message = message
         self.activity_changed.emit()
         self._refresh_fix()
-        if context is not None and self.may_check():
+        self._pending_recheck = None
+        if context is not None and not self.may_check():
+            # closing: the recheck waits, and runs if the close is refused
+            self._pending_recheck = (context, config, check)
+        elif context is not None:
+            if context.source != self.input_context().source:
+                # an Undo of a folder no longer shown: show that folder again,
+                # so its recheck is the current result, not a stale one
+                with QSignalBlocker(self.source):
+                    self.source.setText(context.source)
+                self._follows_compare = False
             # always check again: what the write changed is what counts
             self.start_check(context, baseline=check, config=config)
-        self.written.emit(str(self.undo_record.master_folder) if self.undo_record is not None
-                          else context.source if context is not None else '')
+        if touched is not None:
+            self.written.emit(str(touched))
+
+    def resume_recheck(self):
+        """The window stayed open after all: run the recheck a write skipped."""
+        pending, self._pending_recheck = self._pending_recheck, None
+        if pending is not None and not self.is_running():
+            context, config, check = pending
+            self.start_check(context, baseline=check, config=config)
 
     def _refresh_fix(self):
         tr = self._text
+        if not self.is_running():
+            for widget in (self.inputs, self.scope, self.save_defaults):
+                widget.setEnabled(not self.writing)
         fix = self.auto_fix
         busy = self.writing or self.fix_worker is not None or self.is_running()
         count = fix.count if fix is not None and fix.available else 0

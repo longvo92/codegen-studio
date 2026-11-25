@@ -168,7 +168,8 @@ def _window(tmp_path, name):
         deadline = time.monotonic() + timeout
         while not predicate():
             app.processEvents()
-            assert time.monotonic() < deadline, (page.summary.text(), page.fix_status.text())
+            assert time.monotonic() < deadline, (page.status.text(), page.summary.text(),
+                                                  page.fix_status.text())
             time.sleep(0.01)
 
     def settled():
@@ -314,6 +315,8 @@ def test_qt_write_blocks_other_work_and_recovery_keeps_undo(codegen_layout, tmp_
         assert page.undo_button.isEnabled()
         assert not window.close()
         assert window.views.currentWidget() is page
+        wait_for(settled)
+        assert page.undo_button.isEnabled()
 
         monkeypatch.setattr(file_transaction, "_write_state", real_write)
         page.undo_button.click()
@@ -326,3 +329,105 @@ def test_qt_write_blocks_other_work_and_recovery_keeps_undo(codegen_layout, tmp_
         wait_for(lambda: page.write_worker is None)
         window.close()
         app.processEvents()
+
+
+def test_qt_settings_change_during_a_write_does_not_break_it(codegen_layout, tmp_path, monkeypatch):
+    from compare_tool.arxml_handler import file_transaction
+
+    app, window, page, wait_for, settled = _window(tmp_path, "during.ini")
+    layout = codegen_layout()
+    _run(page, wait_for, settled, layout["current"])
+    entered, release = threading.Event(), threading.Event()
+    real_write = file_transaction._write_state
+
+    def slow_write(path, state):
+        entered.set()
+        release.wait(10)
+        return real_write(path, state)
+
+    try:
+        monkeypatch.setattr(file_transaction, "_write_state", slow_write)
+        staged = page.auto_fix.assessment.sources.staged
+        page.auto_fix_button.click()
+        wait_for(entered.is_set)
+        # the inputs that would make the check stale wait for the write
+        assert not page.scope.isEnabled() and not page.inputs.isEnabled()
+        # a Settings change (or any invalidation) must not delete the staged
+        # Source the writer still reads
+        page.invalidate_check()
+        page.repair_settings_changed()
+        assert staged.exists()
+        release.set()
+        wait_for(lambda: settled() and page.check.status == "PASS")
+        assert page.scope.isEnabled() and page.inputs.isEnabled()
+        assert page.undo_button.isEnabled()
+        assert not staged.exists()
+    finally:
+        release.set()
+        wait_for(lambda: page.write_worker is None)
+        window.close()
+        app.processEvents()
+
+
+def test_qt_undo_restores_the_folder_it_wrote_even_after_another_check(codegen_layout, tmp_path):
+    import shutil
+
+    app, window, page, wait_for, settled = _window(tmp_path, "undo.ini")
+    layout = codegen_layout()
+    other = tmp_path / "other"
+    shutil.copytree(str(layout["work"]), str(other))
+    before = {k: v[0] for k, v in snapshot(layout["current"]).items()}
+    written = []
+    page.written.connect(written.append)
+    try:
+        _run(page, wait_for, settled, layout["current"])
+        page.auto_fix_button.click()
+        wait_for(lambda: settled() and page.check.status == "PASS")
+        # another CURRENT is checked; Undo still belongs to the first one
+        _run(page, wait_for, settled, other / "Delivery" / "P")
+        assert page.undo_button.isEnabled()
+        page.undo_button.click()
+        wait_for(lambda: settled() and page.undo_record is None)
+        assert {k: v[0] for k, v in snapshot(layout["current"]).items()} == before
+        assert [Path(w).resolve() for w in written] == [layout["master"].resolve()] * 2
+        # the restored folder is shown again, with a current (not stale) result
+        assert Path(page.context.source) == layout["current"].resolve()
+        assert Path(page.source.text()) == layout["current"].resolve()
+        assert page.check.status == "FAIL"
+    finally:
+        wait_for(lambda: page.write_worker is None and page.fix_worker is None
+                 and not page.is_running())
+        window.close()
+        app.processEvents()
+
+
+def test_qt_close_while_planning_waits_and_cleans_up(codegen_layout, tmp_path, monkeypatch):
+    from compare_tool import fix_suggestions
+
+    app, window, page, wait_for, settled = _window(tmp_path, "close.ini")
+    layout = codegen_layout()
+    started, release = threading.Event(), threading.Event()
+    real = fix_suggestions.assess_auto_fix
+    holder = []
+
+    def slow_assess(*args, **kwargs):
+        result = real(*args, **kwargs)
+        holder.append(result)
+        started.set()
+        release.wait(10)
+        return result
+
+    monkeypatch.setattr(fix_suggestions, "assess_auto_fix", slow_assess)
+    page.source.setText(str(layout["current"]))
+    page.run_button.click()
+    try:
+        wait_for(started.is_set)
+        assert page.fix_worker is not None
+        assert not window.close()          # waits for the plan
+        release.set()
+        wait_for(lambda: not window.isVisible())
+    finally:
+        release.set()
+        app.processEvents()
+    staged = holder[0].sources.staged
+    assert staged is not None and not Path(staged).exists()

@@ -237,7 +237,8 @@ class MainWindow(AppShell):
         self.compare_page = central
         # Code Check is the one ARXML writer: its Auto Fix and Undo buttons
         self.code_check = CodeCheckPage(lambda: self.new, self, self._text, settings=self._settings,
-                                        may_check=lambda: not self._arxml_writing(),
+                                        may_check=lambda: not (self._arxml_writing() or
+                                                               getattr(self, '_close_pending', False)),
                                         temporary_source=self._temporary_source,
                                         may_write=self._may_write_arxml,
                                         repair_settings=self._repair_settings)
@@ -893,6 +894,7 @@ class MainWindow(AppShell):
             self._close_pending = False
             self.setEnabled(True)
             self._show_workspace(1)
+            check.resume_recheck()   # the write's recheck waited for the close
             check._refresh_fix()
             return
         if running or self._git_worker is not None:

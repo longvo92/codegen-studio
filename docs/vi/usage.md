@@ -188,7 +188,7 @@ Khi C và ARXML không khớp vì thiếu khai báo ARXML, **Auto Fix (N)** phí
   - **Nơi tìm:** tool tìm `<Model>_autosar_rtw/<Model>_component.arxml` trong thư mục codegen đặt ở **Cài đặt → Code Check → Sửa ARXML**. Khi để trống thì tự dò quanh CURRENT: CURRENT và tối đa ba thư mục cha, sâu ba cấp, tối đa 3000 thư mục. Nếu chạm giới hạn này hoặc gặp thư mục không đọc được thì dừng và yêu cầu đặt thư mục trong Cài đặt.
   - **ARXML được dùng:** chỉ ARXML có header ghi đúng Model version đó (bản generate mới nhất nếu có nhiều bản), cùng ARXML interface và data type dùng chung được generate bên cạnh. Bản export kiến trúc đầy đủ không bao giờ được dùng.
   - **Nơi ghi:** vào thư mục trong CURRENT có ARXML định nghĩa các runnable bị lỗi.
-- All-or-nothing: chỉ cần một lỗi codegen mức FAIL không sửa được thì không ghi gì; nút bị khóa, tooltip và dòng dưới danh sách finding nói rõ lý do. Ví dụ: access mode lệch, `Generated ARXML for model X is 1.76, the code is 1.77: regenerate the ARXML.`, xung đột với định nghĩa có sẵn, hoặc XSD lỗi.
+- All-or-nothing: chỉ cần một lỗi codegen mức FAIL không sửa được thì không ghi gì; nút bị khóa, tooltip và dòng bên cạnh nút nói rõ lý do. Ví dụ: access mode lệch, `Generated ARXML for model X is 1.76, the code is 1.77: regenerate the ARXML.`, xung đột với định nghĩa có sẵn, hoặc XSD lỗi.
 - Vi phạm rule không chặn và không bị sửa. Finding WARN cũng không chặn.
 - Auto Fix ghi toàn bộ phần bổ sung đã kiểm chứng, kể cả phần không gắn với finding nào (đúng như khi gen lại code). Trước khi ghi, tool kiểm tra CURRENT không đổi kể từ lần check. Mỗi file được thay thế nguyên tử, ghi lỗi thì rollback.
 - ZIP hoặc Git revision là bản sao tạm: Auto Fix bị khóa. Hãy mở thư mục thay vì ZIP.

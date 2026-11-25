@@ -140,7 +140,7 @@ def _master_lock(master: Path, result: PatchResult):
                 result.report["errors"].append(str(exc))
                 raise TransactionError(
                     f"Cannot release Master lock: {lock}. Keep this process open. "
-                    "Resolve the lock-file access problem before retrying Revert Last Apply.",
+                    "Resolve the lock-file access problem before retrying Undo.",
                     result,
                 ) from exc
             raise
@@ -202,7 +202,7 @@ def _transition(result: PatchResult, targets: dict[Path, FileState], state: str,
         result.report["errors"].append(str(exc))
         result.report["recovery_errors"] = recovery_errors
         detail = (
-            "Recovery required. Keep this process open and use Revert Last Apply. "
+            "Recovery required. Keep this process open and use Undo. "
             + "; ".join(recovery_errors)
             if recovery_errors
             else "Any files written by this operation were rolled back."
@@ -226,7 +226,7 @@ def commit_changes(plan, validated: Dataset, changed: set[Path], report: dict) -
     result = PatchResult(master, source, (), {}, {}, report)
     with _master_lock(master, result):
         if master in _pending:
-            raise PatcherError("Unfinished patch in this process; use Revert Last Apply first")
+            raise PatcherError("Unfinished patch in this process; use Undo first")
         plan.master.assert_unchanged()
         plan.source.assert_unchanged()
         originals = {file: _snapshot(master / file) for file in sorted(changed)}

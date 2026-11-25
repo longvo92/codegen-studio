@@ -88,8 +88,8 @@ Reset layout** restores the current view's panels.
 **Auto Fix (N)** above the findings fixes every codegen error at once by adding
 the declarations the generated ARXML has (its Model version must match the
 code), then runs Code Check again. It is all or nothing: if one codegen error
-cannot be fixed, nothing is written and the button's tooltip and the line under
-the findings say why. Rule violations stay as they are. A ZIP or Git revision is
+cannot be fixed, nothing is written and the button's tooltip and the line next
+to it say why. Rule violations stay as they are. A ZIP or Git revision is
 never changed. **Undo** reverts the last Auto Fix of this session. Set the
 codegen folder and an optional AUTOSAR XSD in **Settings → Code Check → ARXML repair**.
 
@@ -179,7 +179,7 @@ Khôi phục bố cục** đưa panel của view hiện tại về mặc định
 **Auto Fix (N)** phía trên danh sách finding sửa một lần toàn bộ lỗi codegen bằng
 cách bổ sung các khai báo có trong ARXML đã generate (Model version phải khớp với
 code), rồi tự chạy lại Code Check. Auto Fix là all-or-nothing: chỉ cần một lỗi
-codegen không sửa được thì không ghi gì, tooltip của nút và dòng dưới danh sách
+codegen không sửa được thì không ghi gì, tooltip của nút và dòng bên cạnh nút
 nói rõ lý do. Vi phạm rule giữ nguyên. ZIP hoặc Git revision không bao giờ bị
 sửa. **Hoàn tác** khôi phục lần Auto Fix gần nhất trong phiên. Đặt thư mục codegen
 và XSD AUTOSAR tùy chọn trong **Cài đặt → Code Check → Sửa ARXML**.
