@@ -136,7 +136,6 @@ Every command sits in the menu bar:
 |---|---|
 | **File** | Open folders…, Git compare…, Recent sources, Export report…, Quit |
 | **View** | Compare / Code Check view, each panel, Hide identical, Reset layout |
-| **Tools** | ARXML Handler… |
 | **Settings** | Settings…, Code Check policy…, Compare rules…, Report options… (the dialog on that page), Language, Theme |
 | **Help** | User guide, Release notes (English), About |
 
@@ -169,7 +168,7 @@ Open folders, Git compare and Export report are in the **File** menu only. The *
 Compare and Code Check share one window. The switch under the menu bar (or **View**, `Ctrl+1` / `Ctrl+2`) brings a view to the front:
 
 - **Compare**: the diff, with the **Files** and **Quick changes** panels. Regeneration advisories are in the HTML report and the terminal output.
-- **Code Check**: the findings, with the **Check setup**, **Evidence** and **Suggested fix** panels.
+- **Code Check**: the findings with **Auto Fix** and **Undo**, and the **Check setup** and **Evidence** panels.
 
 Every panel can be closed, moved, floated or tabbed, and **View** shows or hides any of them in either view, for example **Evidence** beside the diff. Each view remembers its own layout, also for the next launch; **View → Reset layout** restores the current view's default.
 
@@ -181,47 +180,22 @@ Choose **Code Check** to validate one CURRENT snapshot independently of Compare;
 
 **Findings** lists failed rules, warnings, unchecked or ignored items, skipped findings and scoped exceptions with source evidence. **Coverage & policy** shows checked calls, scope and applied settings. Both views retain their inputs and results when switching. Run the check again after changing inputs. See [Consistency check](#consistency-check) for the shared CLI/GUI rules and coverage limits.
 
-### ARXML Handler and suggested fixes
+### Auto Fix
 
-**Tools → ARXML Handler…** opens the handler in its own window; closing it keeps its fields and undo data for the session. **Fill from Code Check** (also automatic when both fields are empty) fills Master and Source the same way Code Check finds them; both stay editable. It imports missing S/R datatypes and dependencies, datatype mappings,
-interfaces, R/P ports, assembly/delegation connectors, data elements, ComSpecs and
-runnable access points from generated **Source ARXML** into **Master**. Use two
-separate, non-nested folders with one coherent definition set each. Source stays
-read-only. Select **Preview Changes** to review every addition, destination,
-warning and blocker. **Update Master** writes in place only if the entire plan
-passes validation and has additions. In the terminal, use
-[Auto Fix](#auto-fix-in-the-terminal).
+When C and ARXML disagree because ARXML declarations are missing, **Auto Fix (N)** above the findings fixes all N codegen errors at once and runs Code Check again. **Undo** next to it reverts the last Auto Fix of this session. Nothing else is needed; there is no preview and no confirmation.
 
-Code Check displays **Suggested fix** with each supported finding. For missing
-S/R definitions it finds both inputs itself; nothing is typed:
-
-- **Master** is the CURRENT folder whose ARXML defines the failing runnable (for a delivery, `<Project>/arxml`).
-- **Source** is the freshly generated ARXML of the model that produced the failing call. The model and its **Model version** come from the header of that C file. The tool looks for `<Model>_autosar_rtw/<Model>_component.arxml` in the codegen output folder set in **Settings → Code Check → ARXML repair**, or, when that is empty, around CURRENT (CURRENT and up to three parent folders, three levels down, at most 3000 folders; a search that reaches that limit or meets an unreadable folder stops and asks for the folder in Settings). It uses only ARXML whose header shows the same Model version, the newest generation if there are several, plus the shared interface/data type ARXML generated beside it. A full architecture export (a folder holding the models' own ARXML or a `*_composition.arxml`) is never used.
-- When nothing provably matches, the suggestion says why, for example `Generated ARXML for model X is 1.76, the code is 1.77: regenerate the ARXML.` No fix is offered then.
-
-Running Code Check is all it takes: the inputs are found during the run and are not listed in the viewer. The tool validates the complete patch on a private copy of the Source and rechecks a temporary copy of CURRENT with the same
-policy and scope. **Preview fix** shows the patch right below the finding,
-with the additions tied to it starred, once the finding is resolved on the copy
-without new failures. Review all additions, then choose **Update Master** there;
-the optional XSD in **Settings → Code Check → ARXML repair** validates the write. After Update or Undo the desktop rechecks
-CURRENT, and **Undo Last Update** stays below the results even when the finding
-is gone. While one repair writes or needs recovery, the other (inline or
-ARXML Handler) cannot write. For ZIP input, extract to a working folder and
-run Code Check again before creating a fix.
-
-The handler supports AUTOSAR R4 namespace documents declaring
-`AUTOSAR_00047.xsd`. Set a local schema (with its imports beside it) in Settings to validate against
-the XSD during Apply. Built-in structural and reference checks also run without
-an XSD. Conflicts, unsupported dependencies and changed inputs block writes.
-Existing definitions are preserved. C/S, NV-Data, PR-Ports, and creation of
-components or runnables are outside the import scope.
-
-**Undo Last Update** restores the latest update's bytes, mode and modification
-times within the desktop session, provided the files have not changed externally.
-If rollback needs recovery, keep the session open and retry Undo after fixing
-file access. Ending the process loses the undo data. Writes replace each file
-atomically. Use an independently backed-up Master if you need recovery across a
-process or machine failure.
+- Each Code Check run decides whether Auto Fix can work. It finds the generated ARXML itself:
+  - **Model and version:** the model and its **Model version** come from the header of the failing call's C file.
+  - **Where it looks:** the tool looks for `<Model>_autosar_rtw/<Model>_component.arxml` in the codegen output folder set in **Settings → Code Check → ARXML repair**. When that is empty, it searches around CURRENT: CURRENT and up to three parent folders, three levels down, at most 3000 folders. A search that reaches that limit, or meets an unreadable folder, stops and asks for the folder in Settings.
+  - **Which ARXML it uses:** only ARXML whose header shows the same Model version (the newest generation if there are several), plus the shared interface and data type ARXML generated beside it. A full architecture export is never used.
+  - **Where it writes:** into the CURRENT folder whose ARXML defines the failing runnables.
+- It is all or nothing. If one codegen error at FAIL cannot be fixed, nothing is written; the button is disabled, and its tooltip and the line next to it say why. Examples: an access-mode mismatch, `Generated ARXML for model X is 1.76, the code is 1.77: regenerate the ARXML.`, a conflict with an existing definition, or an XSD failure.
+- Rule violations never block it and are never changed. WARN findings do not block it either.
+- It writes the whole validated set of additions, including additions not tied to a finding (what regeneration declares). Before writing, it checks that CURRENT did not change since the check. Each file is replaced atomically, and a failed write is rolled back.
+- A ZIP or a Git revision is a temporary copy: Auto Fix is disabled there. Open the folder instead.
+- The optional XSD in **Settings → Code Check → ARXML repair** validates the result. Built-in structure and reference checks always run.
+- Supported additions: S/R datatypes and their dependencies, datatype mappings, interfaces, R/P ports, assembly/delegation connectors, data elements, ComSpecs and runnable access points. C/S, NV-Data, PR-Ports, and creating components or runnables are out of scope.
+- **Undo** restores the replaced bytes and modification times, if the files have not changed since. It lasts for the session only. If a rollback was incomplete, the window stays open on Code Check until **Undo** restores the files. Keep CURRENT under version control to recover across sessions.
 
 ### Auto Fix in the terminal
 
@@ -237,11 +211,7 @@ compare-tool --check-current Current --auto-fix
 - ZIP input is refused (exit `2`). There is no undo in the terminal: keep CURRENT under version control.
 - The codegen output folder and XSD come from the `repair` section of `--config`. Deciding Auto Fix stages the generated ARXML and checks a temporary copy of CURRENT, so `--check-current` takes longer when there are codegen errors.
 
-**Save Report** or `--report` writes `patch_report.txt` and `patch_report.json`
-to a separate new or empty folder. Handler exit codes are `0` for successful
-preview or apply and `2` for blocked plans, validation/write/export failures or
-Apply with no additions. The Windows executable bundles the handler dependency.
-For source installs use `pip install "codegen-compare-tool[arxml]"`. For the
+Auto Fix needs `lxml`. The Windows executable bundles it. For source installs use `pip install "codegen-compare-tool[arxml]"`. For the
 zipapp install `lxml>=5.3,<7` into the Python environment running it.
 
 ## What counts as noise

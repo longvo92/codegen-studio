@@ -10,7 +10,7 @@ from compare_tool.arxml_handler import diff_engine
 from compare_tool.arxml_handler import file_transaction
 from compare_tool.arxml_handler.arxml_parser import Dataset, PatcherError, semantic, uuid_key
 from compare_tool.arxml_handler.diff_engine import scan
-from compare_tool.arxml_handler.patch_engine import apply_patch, save_report
+from compare_tool.arxml_handler.patch_engine import apply_patch
 
 MASTER_UUID = "a1111111-b111-4111-8111-c11111111111"
 SOURCE_UUID = "22222222-2222-4222-8222-222222222222"
@@ -111,12 +111,9 @@ def test_reassigned_uuids_are_planned_reported_and_idempotent(inputs):
     )
     assert Dataset.load(master).manifest() == master_before.manifest()
     assert {p: p.read_bytes() for p in source_before} == source_before
-    report_folder = master.parent / "scan-report"
-    save_report(plan, report_folder)
+    scan_report = plan.report("scanned")
     planned = plan.report()["uuid_changes"]
     result = apply_patch(plan)
-    apply_report = master.parent / "apply-report"
-    save_report(result, apply_report)
     patched = Dataset.load(master)
     assert not patched.errors
     assert patched.objects["/Pkg/If/Old"].node.get("UUID") == MASTER_UUID
@@ -125,9 +122,8 @@ def test_reassigned_uuids_are_planned_reported_and_idempotent(inputs):
     assert semantic(plan.source.objects["/Pkg/If/New"].node) != semantic(
         patched.objects["/Pkg/If/New"].node
     )
-    for folder in (report_folder, apply_report):
-        report = json.loads((folder / "patch_report.json").read_text(encoding="utf-8"))
-        assert report["uuid_changes"] == planned
+    for report in (scan_report, result.report):
+        assert json.loads(json.dumps(report, default=str))["uuid_changes"] == planned
         assert all(
             change["NodePath"] and change["SourceFile"] and change["TargetFile"]
             for change in planned
@@ -242,14 +238,13 @@ def test_uuid_reassignment_rollback_preserves_master(inputs, monkeypatch):
     assert Dataset.load(master).manifest() == before
 
 
-def test_report_exports_planned_uuid_changes(inputs):
+def test_report_records_planned_uuid_changes(inputs):
     old = identified(element("Old"), "VARIABLE-DATA-PROTOTYPE", MASTER_UUID)
     master, source, output = inputs(
         master_elements=old,
         source_elements=identified(element(), "VARIABLE-DATA-PROTOTYPE", MASTER_UUID),
     )
-    save_report(scan(master, source), output)
-    report = json.loads((output / "patch_report.json").read_text(encoding="utf-8"))
+    report = scan(master, source).report("scanned")
     assert len(report["uuid_changes"]) == 1
 
 

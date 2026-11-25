@@ -270,7 +270,6 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         tree = self.page.findings
         self.assertGreater(tree.topLevelItemCount(), 1)
         self.assertIn('Rte_Read_Speed_Missing', tree.currentItem().text(5))
-        self.assertTrue(self.page.fix_group.isVisible())
 
         self.code.write_text('void Ctrl_Step(void) { Rte_Read_Speed_Value(); }',
                              encoding='utf-8')
@@ -290,8 +289,8 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertNotIn('Traceback', errors.getvalue())
         self.assertEqual(self.page.status.text(), 'PASS')
         self.assertIsNone(tree.currentItem())
-        self.assertFalse(self.page.fix_group.isVisible())
-        self.assertFalse(self.page.preview_fix.isEnabled())
+        self.assertFalse(self.page.auto_fix_button.isEnabled())
+        self.assertFalse(self.page.undo_button.isEnabled())
         self.assertEqual(self.page.details.toPlainText(), '')
         self.assertEqual(self.page.source_preview.toPlainText(), '')
         self.assertEqual(self.page.search.text(), '')

@@ -10,6 +10,8 @@ All notable changes to this project are documented here. Versions follow
 - **Code Check results are `PASS`, `FAIL`, `INCOMPLETE` or `NOT CHECKED`.** `PASS WITH EXCEPTIONS` is gone: ignored items, scoped exceptions and skipped rules now give `PASS` (exit `0`, as before) and stay listed with their counts.
 - Every Code Check rule finding is a **codegen error** (C and ARXML disagree) or a **rule violation** (your policy); read and input problems are typed `input`. The terminal shows the type per finding; JSON and SARIF carry `category`.
 - **Auto Fix in the terminal.** `--check-current` always prints whether Auto Fix can fix the codegen errors (`Auto Fix: available (N)` or `blocked` with the reasons). `--auto-fix` applies it: all or nothing, rule violations untouched, then the check runs again; the terminal lists the changed ARXML files and JSON adds an `auto_fix` block.
+- **Auto Fix in Code Check.** Two buttons above the findings replace the Suggested fix panel: **Auto Fix (N)** fixes every codegen error at once and checks again, **Undo** reverts it within the session. A blocked Auto Fix says why in its tooltip. No preview, plan table, paths or report export.
+- **Tools → ARXML Handler** and the manual Master/Source/XSD repair are removed; Code Check is the only place that writes ARXML. Saved panel layouts reset once.
 - The separate ARXML Handler CLI (`--arxml-handler`) and the repair preview flags (`--fix-auto`, `--fix-master`, `--fix-source`, `--fix-stage`) are removed.
 - The viewer no longer has a **Regeneration advisories** panel; the HTML report and the terminal still list them. Saved panel layouts reset once.
 

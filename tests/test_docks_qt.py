@@ -85,7 +85,7 @@ class TestWorkspaceDocks(unittest.TestCase):
         win = self.demo()
         self.assertEqual(_shown(win.docks), ['filesDock', 'changesDock'])
         win._show_workspace(1)
-        self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock', 'fixDock'])
+        self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock'])
         self.assertTrue(win.code_check.run_button.isVisible())
         win._show_workspace(0)
         self.assertEqual(_shown(win.docks), ['filesDock', 'changesDock'])
@@ -95,26 +95,25 @@ class TestWorkspaceDocks(unittest.TestCase):
         win.changes_dock.close()
         win.evidence_dock.show()   # a Code Check panel beside the diff
         win._show_workspace(1)
-        win.fix_dock.close()
+        win.setup_dock.close()
         win._show_workspace(0)
         self.assertEqual(_shown(win.docks), ['filesDock', 'evidenceDock'])
         win._show_workspace(1)
-        self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock'])
+        self.assertEqual(_shown(win.docks), ['evidenceDock'])
         win.act_reset_layout.trigger()
-        self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock', 'fixDock'])
+        self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock'])
 
     def test_reset_puts_moved_tabbed_and_floating_panels_back(self):
         win = self.demo()
         win._show_workspace(1)
         win.addDockWidget(Qt.LeftDockWidgetArea, win.evidence_dock)
         win.tabifyDockWidget(win.setup_dock, win.evidence_dock)
-        win.fix_dock.setFloating(True)
+        win.evidence_dock.setFloating(True)
         win.act_reset_layout.trigger()
         self.assertEqual(win.dockWidgetArea(win.evidence_dock), Qt.RightDockWidgetArea)
-        self.assertEqual(win.dockWidgetArea(win.fix_dock), Qt.BottomDockWidgetArea)
         self.assertEqual(win.tabifiedDockWidgets(win.setup_dock), [])
-        self.assertFalse(win.fix_dock.isFloating())
-        self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock', 'fixDock'])
+        self.assertFalse(win.evidence_dock.isFloating())
+        self.assertEqual(_shown(win.docks), ['checkSetupDock', 'evidenceDock'])
         # a view opened for the first time starts from the built arrangement too
         win.addDockWidget(Qt.RightDockWidgetArea, win.files_dock)
         win._layouts.pop(0, None)
@@ -129,8 +128,7 @@ class TestWorkspaceDocks(unittest.TestCase):
             self.assertIn(dock.toggleViewAction(), actions)
         self.assertIn(win.act_reset_layout, actions)
         self.assertEqual([d.windowTitle() for d in win.docks],
-                         ['Files', 'Quick changes',
-                          'Check setup', 'Evidence', 'Suggested fix'])
+                         ['Files', 'Quick changes', 'Check setup', 'Evidence'])
         win._choose_language('vi')
         self.assertEqual(win.files_dock.windowTitle(), 'Cây file')
 
@@ -161,7 +159,7 @@ class TestWorkspaceDocks(unittest.TestCase):
         second = self.demo()
         self.assertEqual(_shown(second.docks), ['filesDock'])
         second._show_workspace(1)
-        self.assertEqual(_shown(second.docks), ['checkSetupDock', 'fixDock'])
+        self.assertEqual(_shown(second.docks), ['checkSetupDock'])
 
     def test_a_layout_saved_before_the_advisories_dock_went_is_discarded(self):
         # a release-4 layout: Compare docks incl. the removed advisories dock,
@@ -183,17 +181,17 @@ class TestWorkspaceDocks(unittest.TestCase):
 
     def test_an_arxml_write_disables_the_compare_panels(self):
         win = self.window(settings=Mock(value=lambda _key, default: default))
-        win.arxml_handler.panel.writing = True
+        win.code_check.write_worker = object()   # an Auto Fix is writing
         try:
             win._arxml_activity_changed()
             self.assertFalse(win.compare_page.isEnabled())
             self.assertFalse(win.files_dock.widget().isEnabled())
-            self.assertFalse(win.code_check.setup_panel.isEnabled())
+            self.assertFalse(win._may_write_arxml())
         finally:
-            win.arxml_handler.panel.writing = False
+            win.code_check.write_worker = None
             win._arxml_activity_changed()
         self.assertTrue(win.files_dock.widget().isEnabled())
-        self.assertTrue(win.code_check.setup_panel.isEnabled())
+        self.assertTrue(win.compare_page.isEnabled())
 
 
 if __name__ == '__main__':

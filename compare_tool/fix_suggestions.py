@@ -306,7 +306,7 @@ def auto_fix_suggestion(finding, fix=None) -> Message | None:
     if assessment is not None and key in assessment.messages:
         return assessment.messages[key]
     if fix.blockers:
-        return Message("Auto Fix is blocked; see the reasons below.")
+        return Message("Auto Fix is blocked; see the reason on the Auto Fix line.")
     return suggestion(finding)
 
 
