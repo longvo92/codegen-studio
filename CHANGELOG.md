@@ -5,18 +5,16 @@ All notable changes to this project are documented here. Versions follow
 
 ## [Unreleased]
 
-- **One exit-code convention for every mode:** `0` clean, `1` real changes (or a Code Check FAIL with `--check-consistency`), `2` errors or an incomplete scan.
-- `--exit-zero` and `--skip-var-renames` are removed from the CLI and Settings. Variable swaps the quick check used to fold are real changes again.
-- **Code Check results are `PASS`, `FAIL`, `INCOMPLETE` or `NOT CHECKED`.** `PASS WITH EXCEPTIONS` is gone: ignored items, scoped exceptions and skipped rules now give `PASS` (exit `0`, as before) and stay listed with their counts.
-- Every Code Check rule finding is a **codegen error** (C and ARXML disagree) or a **rule violation** (your policy); read and input problems are typed `input`. The terminal shows the type per finding; JSON and SARIF carry `category`.
-- **Auto Fix in the terminal.** `--check-current` always prints whether Auto Fix can fix the codegen errors (`Auto Fix: available (N)` or `blocked` with the reasons). `--auto-fix` applies it: all or nothing, rule violations untouched, then the check runs again; the terminal lists the changed ARXML files and JSON adds an `auto_fix` block.
-- **A simpler Code Check screen.** Findings have four columns (Result, Type, Problem, `file:line`) with a check mark on rows Auto Fix fixes; the reason is the row tooltip and the **Source** panel shows the code. IGNORED, EXCEPTION and SKIPPED rows are hidden until **Show ignored**. The Evidence text box and the **Coverage & policy** tab are gone; the terminal and JSON keep coverage totals.
-- **Code Check comes first.** It is the default view (`Ctrl+1`; Compare is `Ctrl+2`). **File → Open folder…** / **Open ZIP…** (or dropping one folder) checks one CURRENT at once; **Open folders…**, dropping two folders and **Git compare…** check CURRENT and compare, findings first. **Run** (`F5`) checks again. Recent sources also keep single folders.
-- The **Check setup** panel is gone: sources come from the File menu and drops, and the scope (excluded globs, ignored-port regex) moved to **Settings → Code Check → Scope**; saving it reruns the check.
-- **Auto Fix in Code Check.** Two buttons above the findings replace the Suggested fix panel: **Auto Fix (N)** fixes every codegen error at once and checks again, **Undo** reverts it within the session. A blocked Auto Fix says why in its tooltip. No preview, plan table, paths or report export.
-- **Tools → ARXML Handler** and the manual Master/Source/XSD repair are removed; Code Check is the only place that writes ARXML. Saved panel layouts reset once.
-- The separate ARXML Handler CLI (`--arxml-handler`) and the repair preview flags (`--fix-auto`, `--fix-master`, `--fix-source`, `--fix-stage`) are removed.
-- The viewer no longer has a **Regeneration advisories** panel; the HTML report and the terminal still list them. Saved panel layouts reset once.
+## [5.0.0] — 2026-11-25
+
+Code Check comes first: open code and see what is wrong, where, and whether one button fixes it.
+
+- **Code Check is the default view.** **File → Open folder…** / **Open ZIP…** (or dropping one folder) checks one CURRENT at once; **Open folders…**, dropping two folders and **Git compare…** check CURRENT and compare, findings first. **Run** (`F5`) checks again. Code Check is `Ctrl+1`, Compare `Ctrl+2`.
+- **Auto Fix.** **Auto Fix (N)** above the findings adds the validated declarations from the generated ARXML and fixes every codegen error at once, then checks again; **Undo** reverts it within the session. It is all or nothing: when one codegen error cannot be fixed, nothing is written and the reason is shown. Rule violations are never changed. In the terminal, `--check-current` always prints whether Auto Fix can work, and `--auto-fix` applies it.
+- **Two kinds of findings.** Each finding is a **codegen error** (C and ARXML disagree: Auto Fix or regenerate) or a **rule violation** (your policy). The findings table shows Result, Type, Problem and `file:line`, with a check mark on rows Auto Fix fixes; the reason is the row tooltip and the **Source** panel shows the code.
+- **Simpler results.** Results are `PASS`, `FAIL`, `INCOMPLETE` or `NOT CHECKED`; ignored items, scoped exceptions and skipped rules give `PASS` and stay listed. In the viewer, IGNORED, EXCEPTION and SKIPPED rows are hidden until **Show ignored**, and the summary says when rows are ignored or a policy was applied.
+- **Fewer panels.** The Check setup, Suggested fix, Evidence text, Coverage & policy and Regeneration advisories panels and the **Tools → ARXML Handler** window are gone. The Code Check scope (excluded globs, ignored-port regex) is in **Settings → Code Check → Scope**. Saved panel layouts reset once.
+- **One exit-code convention:** `0` clean, `1` real changes or a Code Check FAIL, `2` errors or an incomplete scan, in every mode.
 
 ### Upgrade notes
 
@@ -26,12 +24,12 @@ If you script this tool:
 |---|---|
 | `--exit-zero` to accept real changes | Accept exit code `1` in the script (fail only on `2`), or use `--check-current` to gate on consistency alone. |
 | `--check-consistency --exit-zero` | `--check-current CURRENT` |
-| `--skip-var-renames`, `--no-skip-var-renames`, `--no-exit-zero` | Remove the flag; argparse rejects it (exit `2`). |
-| `settings.yaml` with `compare.skip_var_renames` / `compare.exit_zero` | Still loads, with a warning; the key is ignored and dropped on the next save. |
-| JSON `settings.skip_var_renames`, `settings.exit_zero`, top-level `quick_check` | No longer written; the schema stays `1`, so read them as optional. |
-| `current_check.status == "PASS WITH EXCEPTIONS"` (JSON) | Treat it as `PASS`; read `coverage.ignored`, `coverage.exceptions` and `coverage.skipped_findings` for the exceptions. The `current_check` block is now `schema: 2`. |
+| `--skip-var-renames`, `--no-skip-var-renames`, `--no-exit-zero` | Remove the flag; argparse rejects it (exit `2`). Variable swaps it folded are real changes again. |
 | `--arxml-handler --master M --source S [--apply]` | `--check-current CURRENT --auto-fix` (finds Master and Source itself; the codegen folder and XSD come from `--config` `repair`). |
-| `--check-current C --fix-auto [--fix-stage DIR]`, `--fix-master`/`--fix-source` | `--check-current C` prints the Auto Fix line; add `--auto-fix` to apply. |
+| `--check-current C --fix-auto [--fix-stage DIR]`, `--fix-master` / `--fix-source` | `--check-current C` prints the Auto Fix line; add `--auto-fix` to apply. |
+| `settings.yaml` with `compare.skip_var_renames` / `compare.exit_zero` | Still loads, with a warning; the key is ignored and dropped on the next save. |
+| JSON `current_check.status == "PASS WITH EXCEPTIONS"` | Treat it as `PASS`; read `coverage.ignored`, `coverage.exceptions` and `coverage.skipped_findings`. The `current_check` block is now `schema: 2` and its items carry `category` (`codegen`, `rule`, `input`); SARIF results carry `properties.category`. |
+| JSON `settings.skip_var_renames`, `settings.exit_zero`, top-level `quick_check` | No longer written; the top-level schema stays `1`, so read them as optional. `--check-current` JSON adds an `auto_fix` block. |
 | Parsing `!! [FAIL] RULE file:line -- detail` from the terminal | The type now follows the location: `!! [FAIL] RULE file:line (codegen error) -- detail`. |
 
 ## [4.0.0] — 2026-11-19

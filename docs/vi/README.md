@@ -2,7 +2,7 @@
 
 # CodeGen Studio
 
-**So sánh codegen, kiểm tra tính nhất quán AUTOSAR và cập nhật ARXML.**
+**Kiểm tra code AUTOSAR được generate, sửa ARXML bằng một nút, và so sánh các lần generate.**
 
 [![CI](https://github.com/longvo92/codegen-compare-tool/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/longvo92/codegen-compare-tool/actions/workflows/test.yml)
 [![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)](../../pyproject.toml)
@@ -17,8 +17,8 @@ So sánh folder hoặc ZIP codegen AUTOSAR MATLAB/Simulink và review thay đổ
 ## Bắt đầu
 
 1. Tải `compare-tool.exe` từ [Releases](https://github.com/longvo92/codegen-compare-tool/releases/latest) và mở. Không cần cài Python.
-2. Chọn BASELINE và CURRENT, rồi chạy compare.
-3. Review trong viewer hoặc export HTML report để mở offline.
+2. Mở một thư mục hoặc ZIP (**File → Mở thư mục…**, hoặc kéo thả): Code Check chạy ngay và liệt kê từng lỗi codegen hoặc vi phạm rule kèm vị trí. **Auto Fix** sửa các lỗi codegen khi sửa được.
+3. Để so sánh hai lần generate, mở BASELINE và CURRENT (**File → Mở các thư mục…**); review diff trong viewer hoặc export HTML report để mở offline.
 
 Để dùng CLI, tải `compare_tool.pyz` và chạy bằng Python 3.8+, hoặc dùng source như bên dưới. Với bản tải về, thay `python -m compare_tool` bằng `compare-tool.exe` hoặc `python compare_tool.pyz`.
 
@@ -53,7 +53,7 @@ python -m compare_tool --check-current current
 | So sánh folder hoặc ZIP | So sánh baseline C/C++, ARXML, RTE và A2L |
 | Lọc noise | Lọc generator noise đã chứng minh, giữ khác biệt chưa giải thích được |
 | Desktop viewer | Review side-by-side |
-| Workspace Code Check | Check một folder/ZIP CURRENT với finding, source context và policy coverage |
+| Code Check (view mặc định) | Check một folder/ZIP CURRENT: lỗi codegen và vi phạm rule kèm loại, lỗi, `file:line` và source |
 | Auto Fix | Bổ sung khai báo S/R đã kiểm chứng từ ARXML đã generate vào CURRENT khi C và ARXML không khớp, all-or-nothing; trên terminal dùng `--check-current --auto-fix`. |
 | HTML report | Chia sẻ offline hoặc làm CI artifact |
 | `--no-report` | Xem summary và diagnostics trên terminal |
@@ -68,7 +68,7 @@ CURRENT consistency finding hiện trong Code Check và terminal. Với `--check
 - **Modified**, **Added**, **Deleted** cần review. **Comment**, **Unimportant** chỉ có comment hoặc noise đã chứng minh. **Not compared** báo lỗi.
 - Overview nhóm thay đổi theo model/SWC, gồm port, runnable, event, RTE access và A2L object.
 - Old/new regeneration warning là advisory; output giữ nguyên không chứng minh lịch sử regenerate.
-- `--check-current` trả `1` khi có rule fail và `2` khi thiếu input hoặc có lỗi scan. Các mục chưa kiểm tra được hiển thị trong coverage. Xem [Hướng dẫn sử dụng](usage.md#consistency-check) để biết scope và ngoại lệ.
+- `--check-current` trả `1` khi có rule fail và `2` khi thiếu input hoặc có lỗi scan. Các mục chưa kiểm tra được liệt kê là UNCHECKED. Xem [Hướng dẫn sử dụng](usage.md#consistency-check) để biết scope và ngoại lệ.
 - Compare trả `0` khi sạch, `1` khi có real change hoặc consistency failure đã bật, `2` khi lỗi/scan không đầy đủ.
 
 ## Tài liệu
