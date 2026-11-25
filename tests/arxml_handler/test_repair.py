@@ -140,92 +140,6 @@ def test_guidance_available_without_plan(reason):
     assert suggestion({"reason": reason})
 
 
-def test_qt_repair_preview_apply_undo_and_recheck(codegen_layout, tmp_path):
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
-    from PySide6.QtCore import QSettings
-    from PySide6.QtWidgets import QApplication
-
-    from compare_tool.qtviewer.app import MainWindow
-
-    app = QApplication.instance() or QApplication([])
-    layout = codegen_layout()
-    codegen_before = snapshot(layout["codegen"])
-    window = MainWindow(settings=QSettings(str(tmp_path / "gui.ini"), QSettings.IniFormat))
-    window.show()
-    page = window.code_check
-    panel = page.repair_panel
-    handler = window.arxml_handler
-    staged = []
-
-    def wait_for(predicate):
-        deadline = time.monotonic() + 15
-        while not predicate():
-            app.processEvents()
-            assert time.monotonic() < deadline, (page.summary.text(), page.fix_note.text(),
-                                                   panel.status.text())
-            time.sleep(0.01)
-
-    try:
-        assert window.windowTitle().startswith("CodeGen Studio")
-        assert not hasattr(page, "fix_master") and not hasattr(page, "fix_xsd")
-        window.views.setCurrentWidget(page)
-        page.source.setText(str(layout["current"]))
-        page.run_button.click()
-        wait_for(lambda: page.check is not None and not page.is_running())
-        assert page.check.exit_code == 1
-        page.findings.setCurrentItem(page.findings.topLevelItem(0))
-        # nothing typed: Master and Source are found from the codegen layout
-        wait_for(page.preview_fix.isEnabled)
-        # found on Run Code Check, not listed in the GUI
-        assert not hasattr(page, "fix_inputs")
-        assert page.assessment.sources.master == layout["master"].resolve()
-        assert page.assessment.sources.models["Ctrl"].arxml_version == "1.77"
-        assert "Master:" not in page.fix_note.text() and str(layout["codegen"]) not in page.fix_note.text()
-        staged.append(page.assessment.sources.staged)
-        page.preview_fix.click()
-        # the repair opens right under the finding, not in another workspace
-        assert window.views.currentWidget() is page
-        assert panel.isVisible() and not panel.preview.isVisible()
-        assert not window.arxml_window.isVisible()
-        assert any("*" in panel.table.topLevelItem(i).text(0)
-                   for i in range(panel.table.topLevelItemCount()))
-        window._apply_preferences(window._prefs._replace(language="vi", theme="dark"))
-        assert panel.apply.text() == "Cập nhật Master"
-        assert not page.grab().isNull()
-        window._apply_preferences(window._prefs._replace(language="en", theme="light"))
-        panel.apply.click()
-        wait_for(lambda: page.check is not None and page.check.status == "PASS")
-        assert "1 resolved" in page.summary.text()
-        # the finding is gone, but its undo stays reachable with the found Master
-        wait_for(panel.revert.isEnabled)
-        assert page.fix_group.isVisible() and panel.isVisible()
-        assert not window.arxml_handler.apply.isEnabled()
-        panel.revert.click()
-        wait_for(lambda: page.check is not None and page.check.status == "FAIL")
-        assert "1 new FAIL" in page.summary.text()
-        # changing the repair settings finds the inputs again; the check stands
-        wait_for(lambda: page.fix_worker is None and page.assessment is not None)
-        page.repair_settings_changed()
-        wait_for(lambda: page.fix_worker is None and page.assessment is not None
-                 and page.assessment.sources is not None)
-        assert page.status.text() == "FAIL"
-        staged.append(page.assessment.sources.staged)
-        # the manual tool fills from the same detection
-        window.act_arxml_tool.trigger()
-        wait_for(lambda: handler.fill_worker is None and handler.source.text())
-        assert handler.master.text() == str(layout["master"].resolve())
-        staged.append(Path(handler.source.text()))
-        assert staged[-1].is_dir() and handler.fill_note.text() == ""
-    finally:
-        wait_for(lambda: not (panel.worker or page.is_running() or page.fix_worker
-                              or handler.fill_worker))
-        window.close()
-        app.processEvents()
-    assert staged and not any(path and Path(path).exists() for path in staged)
-    assert snapshot(layout["codegen"]) == codegen_before
-
-
 @pytest.mark.skipif(not os.environ.get("CODEGEN_TEST_EXE"), reason="requires a built Windows EXE")
 def test_frozen_auto_fix_includes_lxml(codegen_layout):
     layout = codegen_layout()
@@ -237,35 +151,140 @@ def test_frozen_auto_fix_includes_lxml(codegen_layout):
     assert current_tree_check(layout["current"]).status == "PASS"
 
 
-def test_qt_waits_for_write_and_retains_recovery_on_close(inputs, tmp_path, monkeypatch):
+def _window(tmp_path, name):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from compare_tool.arxml_handler import file_transaction
     from compare_tool.qtviewer.app import MainWindow
 
     app = QApplication.instance() or QApplication([])
-    master, source = create_case(inputs)
-    before = snapshot(master)
-    window = MainWindow(settings=QSettings(str(tmp_path / "recovery.ini"), QSettings.IniFormat))
+    window = MainWindow(settings=QSettings(str(tmp_path / name), QSettings.IniFormat))
     window.show()
-    handler = window.arxml_handler
-    window.act_arxml_tool.trigger()
-    assert window.arxml_window.isVisible()
-    handler.master.setText(str(master))
-    handler.source.setText(str(source))
+    page = window.code_check
 
-    def wait_for(predicate):
-        deadline = time.monotonic() + 10
+    def wait_for(predicate, timeout=20):
+        deadline = time.monotonic() + timeout
         while not predicate():
             app.processEvents()
-            assert time.monotonic() < deadline, handler.status.text()
+            assert time.monotonic() < deadline, (page.summary.text(), page.fix_status.text())
             time.sleep(0.01)
 
-    handler.preview.click()
-    wait_for(handler.apply.isEnabled)
+    def settled():
+        # the Auto Fix decision follows every check: wait for it too
+        return (page.check is not None and not page.is_running() and page.fix_worker is None
+                and page.write_worker is None and page.auto_fix is not None)
+
+    return app, window, page, wait_for, settled
+
+
+def _run(page, wait_for, settled, source):
+    page.source.setText(str(source))
+    page.run_button.click()
+    wait_for(settled)
+
+
+def test_qt_auto_fix_apply_undo_and_recheck(codegen_layout, tmp_path):
+    app, window, page, wait_for, settled = _window(tmp_path, "gui.ini")
+    layout = codegen_layout()
+    codegen_before = snapshot(layout["codegen"])
+    before = snapshot(layout["current"])
+    staged = []
+    try:
+        # one writer, two buttons: no repair panel, no Handler window, no Tools
+        assert not hasattr(page, "repair_panel") and not hasattr(page, "fix_panel")
+        assert not hasattr(window, "arxml_handler") and not hasattr(window, "fix_dock")
+        assert "Tools" not in [a.text().replace("&", "") for a in window.menuBar().actions()]
+        window.views.setCurrentWidget(page)
+        _run(page, wait_for, settled, layout["current"])
+        assert page.check.status == "FAIL"
+        assert page.auto_fix_button.isEnabled()
+        assert page.auto_fix_button.text() == "Auto Fix (1)"
+        assert not page.undo_button.isEnabled()
+        # no plan table, no paths: Master and Source stay out of the UI
+        assert str(layout["master"]) not in page.fix_status.text()
+        staged.append(page.auto_fix.assessment.sources.staged)
+        window._apply_preferences(window._prefs._replace(language="vi", theme="dark"))
+        assert page.undo_button.text() == "Hoàn tác"
+        assert not page.grab().isNull()
+        window._apply_preferences(window._prefs._replace(language="en", theme="light"))
+
+        page.auto_fix_button.click()
+        assert page.writing and not page.auto_fix_button.isEnabled()
+        assert not window.compare_page.isEnabled()
+        wait_for(lambda: settled() and page.check.status == "PASS")
+        assert window.compare_page.isEnabled()
+        assert "1 resolved" in page.summary.text()
+        assert page.undo_button.isEnabled()
+        assert not page.auto_fix_button.isEnabled() and page.auto_fix_button.text() == "Auto Fix"
+        assert "Auto Fix changed 2 ARXML file(s)." in page.fix_status.text()
+        assert snapshot(layout["current"]) != before
+
+        page.undo_button.click()
+        wait_for(lambda: settled() and page.check.status == "FAIL")
+        assert "1 new FAIL" in page.summary.text()
+        assert not page.undo_button.isEnabled()
+        assert page.auto_fix_button.text() == "Auto Fix (1)"
+        assert {k: v[0] for k, v in snapshot(layout["current"]).items()} == \
+            {k: v[0] for k, v in before.items()}
+        staged.append(page.auto_fix.assessment.sources.staged)
+    finally:
+        wait_for(lambda: page.write_worker is None and page.fix_worker is None
+                 and not page.is_running())
+        window.close()
+        app.processEvents()
+    assert staged and not any(path and Path(path).exists() for path in staged)
+    assert snapshot(layout["codegen"]) == codegen_before
+
+
+def test_qt_blocked_auto_fix_says_why_and_writes_nothing(codegen_layout, tmp_path):
+    app, window, page, wait_for, settled = _window(tmp_path, "blocked.ini")
+    layout = codegen_layout(c_version="1.77", arxml_version="1.76")
+    before = snapshot(layout["current"])
+    try:
+        _run(page, wait_for, settled, layout["current"])
+        assert page.check.status == "FAIL"
+        assert not page.auto_fix_button.isEnabled()
+        assert "regenerate the ARXML" in page.auto_fix_button.toolTip()
+        assert page.fix_status.text().startswith("Auto Fix: blocked: ")
+        item = page.findings.topLevelItem(0)
+        page.findings.setCurrentItem(item)
+        assert "Auto Fix can fix this" not in page.details.toPlainText()
+    finally:
+        window.close()
+        app.processEvents()
+    assert snapshot(layout["current"]) == before
+
+
+def test_qt_zip_source_never_offers_auto_fix(codegen_layout, tmp_path):
+    import zipfile
+
+    app, window, page, wait_for, settled = _window(tmp_path, "zip.ini")
+    layout = codegen_layout()
+    archive = tmp_path / "delivery.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for path in layout["current"].rglob("*"):
+            if path.is_file():
+                z.write(path, "P/" + path.relative_to(layout["current"]).as_posix())
+    try:
+        _run(page, wait_for, settled, archive)
+        assert page.check.status == "FAIL"
+        assert not page.auto_fix_button.isEnabled()
+        assert "temporary copy" in page.auto_fix_button.toolTip()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_qt_write_blocks_other_work_and_recovery_keeps_undo(codegen_layout, tmp_path, monkeypatch):
+    from compare_tool.arxml_handler import file_transaction
+
+    app, window, page, wait_for, settled = _window(tmp_path, "recovery.ini")
+    layout = codegen_layout()
+    before = snapshot(layout["current"])
+    _run(page, wait_for, settled, layout["current"])
+    assert page.auto_fix_button.isEnabled()
     entered, release = threading.Event(), threading.Event()
     real_write = file_transaction._write_state
     calls = []
@@ -281,29 +300,29 @@ def test_qt_waits_for_write_and_retains_recovery_on_close(inputs, tmp_path, monk
 
     try:
         monkeypatch.setattr(file_transaction, "_write_state", fail_during_apply)
-        handler.apply.click()
+        page.auto_fix_button.click()
         wait_for(entered.is_set)
-        assert not window.code_check.isEnabled()
+        # while it writes: Compare, a new check and closing all wait
         assert not window.compare_page.isEnabled()
+        assert not page.run_button.isEnabled()
         assert not window.close()
         release.set()
-        wait_for(lambda: handler.worker is None and window.isEnabled())
-        assert handler.recovery_required
-        assert window.isVisible()
-        # the inline Code Check repair may not write over a half-written Master
-        assert not window._may_write_arxml("check")
-        window.arxml_window.close()
+        wait_for(lambda: page.write_worker is None and window.isEnabled())
+        # rollback failed too: Undo is the way back, and closing shows it
+        assert page.undo_record is not None and page.undo_record.state == "recovery_required"
+        wait_for(settled)
+        assert page.undo_button.isEnabled()
         assert not window.close()
-        assert window.arxml_window.isVisible()  # closing shows where to recover
+        assert window.views.currentWidget() is page
 
         monkeypatch.setattr(file_transaction, "_write_state", real_write)
-        handler.revert.click()
-        wait_for(lambda: handler.worker is None)
-        assert not handler.recovery_required
-        assert snapshot(master) == before
+        page.undo_button.click()
+        wait_for(lambda: settled() and page.undo_record is None)
+        assert {k: v[0] for k, v in snapshot(layout["current"]).items()} == \
+            {k: v[0] for k, v in before.items()}
         assert window.close()
     finally:
         release.set()
-        wait_for(lambda: handler.worker is None)
+        wait_for(lambda: page.write_worker is None)
         window.close()
         app.processEvents()

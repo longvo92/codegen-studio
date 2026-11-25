@@ -438,6 +438,21 @@ VI = {
     'Run Code Check on a working folder to preview a repair.': 'Chạy Code Check trên thư mục làm việc để xem trước bản sửa.',
     '{}\nRecheck: {} resolved · {} remaining · {} new FAIL': '{}\nKiểm tra lại: {} đã hết · {} còn lại · {} FAIL mới',
     'Auto Fix can fix this.': 'Auto Fix sửa được lỗi này.',
+    'Auto Fix': 'Auto Fix',
+    'Undo': 'Hoàn tác',
+    'Auto Fix ({})': 'Auto Fix ({})',
+    'Fix every codegen error at once, then check again.':
+        'Sửa toàn bộ lỗi codegen một lần rồi kiểm tra lại.',
+    'Revert the last Auto Fix of this session.': 'Hoàn tác lần Auto Fix gần nhất trong phiên này.',
+    'Auto Fix is writing ARXML…': 'Auto Fix đang ghi ARXML…',
+    'Undoing Auto Fix…': 'Đang hoàn tác Auto Fix…',
+    'Checking whether Auto Fix can repair the codegen errors…':
+        'Đang kiểm tra Auto Fix có sửa được các lỗi codegen không…',
+    'Auto Fix could not be decided: {}': 'Không xác định được Auto Fix: {}',
+    'Auto Fix changed {} ARXML file(s).': 'Auto Fix đã sửa {} file ARXML.',
+    'Auto Fix undone.': 'Đã hoàn tác Auto Fix.',
+    '{} Use Undo to restore the files.': '{} Hãy bấm Hoàn tác để khôi phục file.',
+    '{}: {}': '{}: {}',
     'Auto Fix is blocked; see the reasons below.': 'Auto Fix bị chặn; xem lý do bên dưới.',
     # Auto Fix (fix_suggestions.plan_auto_fix / apply_auto_fix)
     'Auto Fix: available ({})': 'Auto Fix: sửa được ({})',

@@ -32,7 +32,6 @@ from ..messages import Message
 from ..main import default_report_name
 from ..report import write_report
 from ..scanner import summarize
-from .arxml_handler import ArxmlHandlerPage
 from .codecheck import CodeCheckPage
 from .dialogs import show_about, show_release_notes, show_user_guide
 from .diffpane import DiffPane
@@ -45,13 +44,12 @@ from .gitpicker import GitComparison, pick_commit, ref_label
 from .pickers import pick_folders
 from .shell import AppShell, folders_entry, git_entry
 from .summary import SummaryPanel
-from .tool_window import ToolWindow
 from .tree import (STATUS, build_nodes, filter_nodes, move_tooltip,
                    status_color)
 from .worker import ScanWorker, TaskWorker
 
 REL_ROLE = Qt.UserRole      # a FILE row's relative path (folders: None)
-LAYOUT_VERSION = 2          # QMainWindow.saveState version of a view's docks
+LAYOUT_VERSION = 3          # QMainWindow.saveState version of a view's docks
 VIEW_KEYS = ('compare', 'check')
 STATUS_ROLE = Qt.UserRole + 2
 PATH_ROLE = Qt.UserRole + 1  # relative path of any row, file or folder
@@ -237,25 +235,14 @@ class MainWindow(AppShell):
         v.addWidget(self.banner)
         v.addWidget(self.diff, 1)
         self.compare_page = central
-        # two hosts of one ARXML repair engine: the manual ARXML Handler in its
-        # own tool window, and the inline fix under a Code Check finding. Each
-        # may write only while the other is idle and has nothing to recover.
-        self.arxml_handler = ArxmlHandlerPage(
-            self._text, partial(self._may_write_arxml, 'handler'), self,
-            protected_source=self._temporary_source, repair_settings=self._repair_settings,
-            check_inputs=self._check_repair_inputs)
+        # Code Check is the one ARXML writer: its Auto Fix and Undo buttons
         self.code_check = CodeCheckPage(lambda: self.new, self, self._text, settings=self._settings,
                                         may_check=lambda: not self._arxml_writing(),
                                         temporary_source=self._temporary_source,
-                                        may_write=partial(self._may_write_arxml, 'check'),
+                                        may_write=self._may_write_arxml,
                                         repair_settings=self._repair_settings)
-        self.arxml_window = ToolWindow(self, self.arxml_handler, self._text,
-                                       window_state=self.window_state, key='arxml_handler')
-        self.code_check.activity_changed.connect(self._refresh_repair_buttons)
-        for panel in self._repair_panels():
-            panel.activity_changed.connect(self._arxml_activity_changed)
-            panel.master_written.connect(self._master_written)
-        self._refresh_repair_buttons()
+        self.code_check.activity_changed.connect(self._arxml_activity_changed)
+        self.code_check.written.connect(self._master_written)
 
         # One workspace: Compare and Code Check share the window, the sources
         # and the docks. The switch only changes which centre and which panels
@@ -361,20 +348,17 @@ class MainWindow(AppShell):
             self.addDockWidget(area, panel)
             return panel
 
-        left, right, bottom = (Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea,
-                               Qt.BottomDockWidgetArea)
+        left, right = Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea
         self.files_dock = dock('filesDock', tree_box, left)
         self.changes_dock = dock('changesDock', self.summary, left)
         self.setup_dock = dock('checkSetupDock', self.code_check.setup_panel, left)
         self.evidence_dock = dock('evidenceDock', self.code_check.evidence_panel, right)
-        self.fix_dock = dock('fixDock', self.code_check.fix_panel, bottom)
         for panel, title in ((self.files_dock, 'Files'), (self.changes_dock, 'Quick changes'),
-                             (self.setup_dock, 'Check setup'), (self.evidence_dock, 'Evidence'),
-                             (self.fix_dock, 'Suggested fix')):
+                             (self.setup_dock, 'Check setup'), (self.evidence_dock, 'Evidence')):
             self._text.bind(panel.setWindowTitle, title)
         self.splitDockWidget(self.files_dock, self.changes_dock, Qt.Vertical)
         self.compare_docks = (self.files_dock, self.changes_dock)
-        self.check_docks = (self.setup_dock, self.evidence_dock, self.fix_dock)
+        self.check_docks = (self.setup_dock, self.evidence_dock)
         self.docks = self.compare_docks + self.check_docks
         # the arrangement as built -- areas, splits, nothing tabbed or floating.
         # A default layout starts from it, so a reset also undoes moves and tabs.
@@ -392,7 +376,6 @@ class MainWindow(AppShell):
                              [560, 300], Qt.Vertical)
         else:
             self.resizeDocks([self.setup_dock, self.evidence_dock], [300, 440], Qt.Horizontal)
-            self.resizeDocks([self.fix_dock], [300], Qt.Vertical)
 
     def _reset_layout(self):
         self._layouts.clear()
@@ -489,7 +472,6 @@ class MainWindow(AppShell):
                         # where the generated ARXML is, or the XSD: the check
                         # itself still stands, only its repair is found again
                         self.code_check.repair_settings_changed()
-                    self.arxml_handler.refresh_buttons()
                     if previous['compare'] != updated['compare'] and self._raw_results:
                         self._raw_results = {}
                         self.results = {}
@@ -522,7 +504,6 @@ class MainWindow(AppShell):
             self._update_counts()
             self.summary.retranslate()
             self.code_check.retranslate()
-            self.arxml_handler.retranslate()
             self.diff.retranslate()
             self._update_tree_labels()
         self._set_theme(prefs.theme)
@@ -701,8 +682,7 @@ class MainWindow(AppShell):
         self.act_quit.setShortcut('Ctrl+Q')
         self.act_quit.triggered.connect(self.close)
 
-        # View: the workspace in front. ARXML Handler is a tool, not a view of
-        # the compare, so it lives under Tools.
+        # View: the workspace in front.
         self.view_group = QActionGroup(self)
         self.view_group.setExclusionPolicy(QActionGroup.ExclusionPolicy.ExclusiveOptional)
         self.act_view_compare = self._view_action('Compare', 'Ctrl+1', 0)
@@ -721,10 +701,6 @@ class MainWindow(AppShell):
         self._text.bind(self.act_reset_layout.setToolTip,
                         "Put this view's panels back where they start.")
         self.act_reset_layout.triggered.connect(self._reset_layout)
-
-        self.act_arxml_tool = QAction(self)
-        self._text.bind(self.act_arxml_tool.setText, 'ARXML Handler…')
-        self.act_arxml_tool.triggered.connect(self._show_arxml_tool)
 
         self.act_guide = QAction(icon('report'), '', self)
         self._text.bind(self.act_guide.setText, 'User guide')
@@ -770,33 +746,9 @@ class MainWindow(AppShell):
         self.views.setCurrentIndex(index)
         self._sync_view_actions()
 
-    def _show_arxml_tool(self):
-        self.arxml_window.open()
-        handler = self.arxml_handler
-        if not (handler.master.text().strip() or handler.source.text().strip()) \
-                and self._check_repair_inputs() is not None:
-            handler.fill_from_check()
-
     def _repair_settings(self):
         """Settings > Code Check > ARXML repair: codegen output folder and XSD."""
         return (self._config or app_config_module.defaults())['repair']
-
-    def _check_repair_inputs(self):
-        page = getattr(self, 'code_check', None)
-        if page is None or page.check is None or not page._repair_is_available():
-            return None
-        return page.root, page.check, page.context.exclude
-
-    def _staged_sources(self):
-        """Private copies of generated ARXML: never a Master, never compared."""
-        out = []
-        page = getattr(self, 'code_check', None)
-        if page is not None:
-            out += [s.staged for s in [page._sources, *page._retired] if s is not None and s.staged]
-        handler = getattr(self, 'arxml_handler', None)
-        if handler is not None:
-            out += handler.staged_folders()
-        return out
 
     def _sync_view_actions(self):
         index = self.views.currentIndex()
@@ -804,7 +756,7 @@ class MainWindow(AppShell):
         self.act_view_check.setChecked(index == 1)
 
     def _build_menus(self):
-        """File, View, Tools, Settings and Help: every command and setting has
+        """File, View, Settings and Help: every command and setting has
         one home in the menu bar. The toolbars keep only what a compare needs
         under the reviewer's hand."""
         self._add_menu('File', (self.act_open, self.act_git, self._make_recent_menu(), None,
@@ -812,7 +764,6 @@ class MainWindow(AppShell):
         self._add_menu('View', (self.act_view_compare, self.act_view_check, None,
                                 *(panel.toggleViewAction() for panel in self.docks), None,
                                 self.act_hide_identical, self.act_reset_layout))
-        self._add_menu('Tools', (self.act_arxml_tool,))
         language = self._submenu('Language')
         language.addActions(self.language_group.actions())
         theme_menu = self._submenu('Theme')
@@ -875,7 +826,7 @@ class MainWindow(AppShell):
     def _temporary_source(self, path):
         if not path:
             return False
-        roots = [self._src_temp, self._external_temp, *self._staged_sources()]
+        roots = [self._src_temp, self._external_temp]
         check = getattr(self, 'code_check', None)
         if check and check.worker and check.worker._temp:
             roots.append(check.worker._temp.name)
@@ -889,54 +840,33 @@ class MainWindow(AppShell):
         a, b = Path(first).resolve(), Path(second).resolve()
         return a == b or a in b.parents or b in a.parents
 
-    def _repair_panels(self):
-        """Every ARXML repair host built so far (the Handler is built first)."""
-        handler = getattr(self, 'arxml_handler', None)
-        check = getattr(self, 'code_check', None)
-        return tuple(p for p in (getattr(handler, 'panel', None), getattr(check, 'repair_panel', None))
-                     if p is not None)
-
     def _arxml_writing(self):
-        return any(panel.writing for panel in self._repair_panels())
+        check = getattr(self, 'code_check', None)   # asked while it is being built
+        return bool(check is not None and check.writing)
 
-    def _arxml_busy(self):
-        return any(panel.worker is not None for panel in self._repair_panels())
-
-    def _refresh_repair_buttons(self, *_args):
-        for panel in self._repair_panels():
-            panel.refresh_buttons()
-        handler = getattr(self, 'arxml_handler', None)
-        if handler is not None:
-            handler.refresh_buttons()
-
-    def _may_write_arxml(self, host=None):
-        """``host`` is 'handler' or 'check', looked up lazily: the hosts ask
-        while they are still being built."""
+    def _may_write_arxml(self):
+        """Auto Fix and Undo write only while nothing else reads CURRENT."""
         check = getattr(self, 'code_check', None)
-        panel = (getattr(getattr(self, 'arxml_handler', None), 'panel', None) if host == 'handler'
-                 else getattr(check, 'repair_panel', None) if host == 'check' else None)
-        # the other host must be idle and must not hold a half-written Master
-        other = any(p is not panel and (p.worker is not None or p.recovery_required)
-                    for p in self._repair_panels())
-        return not (other or self._git_worker is not None or (self.worker and self.worker.isRunning())
-                    or (check and (check.is_running() or check.fix_worker is not None))
+        return not (self._git_worker is not None or (self.worker and self.worker.isRunning())
+                    or (check is not None and (check.is_running() or check.writing))
                     or getattr(self, '_close_pending', False))
 
+    def _refresh_repair_buttons(self, *_args):
+        check = getattr(self, 'code_check', None)
+        if check is not None:
+            check._refresh_fix()
+
     def _arxml_activity_changed(self):
-        handler_writing = self.arxml_handler.writing
-        inline_writing = self.code_check.repair_panel.writing
+        writing = self.code_check.writing
         for widget in (self.compare_page,
                        *(panel.widget() for panel in self.compare_docks)):
-            widget.setEnabled(not (handler_writing or inline_writing))
-        self.code_check.set_parts_enabled(not handler_writing)
-        self.arxml_handler.setEnabled(not inline_writing)
+            widget.setEnabled(not writing)
         self.code_check.refresh_run_button()
-        self._refresh_repair_buttons()
         self._switch_workspace(self.views.currentIndex())
-        if getattr(self, '_close_pending', False) and not self._arxml_busy():
+        if getattr(self, '_close_pending', False) and not writing:
             QTimer.singleShot(0, self.close)
 
-    def _master_written(self, master, context):
+    def _master_written(self, master):
         if any(self._paths_overlap(root, master) for root in (self.old, self.new) if root):
             self._raw_results = {}
             self.results = {}
@@ -949,29 +879,23 @@ class MainWindow(AppShell):
             self._banner_message = 'Master changed. Rescan before reviewing or exporting.'
             self.banner.setText(self._text(self._banner_message))
             self.banner.show()
-        if self.code_check.root and self._paths_overlap(self.code_check.root, master):
-            self.code_check.invalidate_check()
-        if context is not None and not getattr(self, '_close_pending', False):
-            self.code_check.recheck(context)
 
     def closeEvent(self, event):
-        running = [w for w in (self.worker, self.code_check.worker, self.code_check.fix_worker,
-                               self.arxml_handler.fill_worker,
-                               *(p.worker for p in self._repair_panels())) if w and w.isRunning()]
-        recovering = [p for p in self._repair_panels() if p.recovery_required]
-        if recovering:
-            # a half-written Master must be reverted first: show where to do it
+        check = self.code_check
+        running = [w for w in (self.worker, check.worker, check.fix_worker, check.write_worker)
+                   if w and w.isRunning()]
+        # an Auto Fix that is written stays written: closing needs no prompt.
+        # Only a write the transaction could not roll back keeps the window,
+        # so Undo can still restore the files.
+        record = check.undo_record
+        if record is not None and record.state == 'recovery_required' and not running:
             event.ignore()
             self._close_pending = False
             self.setEnabled(True)
-            if recovering[0] is self.arxml_handler.panel:
-                self._show_arxml_tool()
-            else:
-                self._show_workspace(1)
-                self.code_check._refresh_fix()
-            self._refresh_repair_buttons()
+            self._show_workspace(1)
+            check._refresh_fix()
             return
-        if running or self._git_worker is not None or self._arxml_busy():
+        if running or self._git_worker is not None:
             # Keep source directories and QThreads alive until their reads finish.
             event.ignore()
             if not getattr(self, '_close_pending', False):
@@ -981,14 +905,11 @@ class MainWindow(AppShell):
                     worker.finished.connect(self.close)
             return
         self.code_check.cleanup()
-        self.code_check.release_repair_sources()
-        self.arxml_handler.release_sources()
         if self._src_temp:
             # checkouts and unpacked zips are scratch: they live as long as the
             # session, so flipping between sources is instant, and go with it
             shutil.rmtree(self._src_temp, ignore_errors=True)
             self._src_temp = None
-        self.arxml_window.close()   # remembers its geometry
         self._remember_layouts()
         self._save_window_state()
         super().closeEvent(event)

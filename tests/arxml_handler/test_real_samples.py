@@ -1,6 +1,5 @@
 """Opt-in integration against user-owned codegen data and a locally supplied XSD."""
 
-import json
 import os
 import shutil
 from pathlib import Path
@@ -11,7 +10,7 @@ from lxml import etree as ET
 
 from compare_tool.arxml_handler.arxml_parser import Dataset, PatcherError, child, value
 from compare_tool.arxml_handler.diff_engine import scan
-from compare_tool.arxml_handler.patch_engine import apply_patch, revert_patch, save_report
+from compare_tool.arxml_handler.patch_engine import apply_patch, revert_patch
 from compare_tool.arxml_handler.validator import validate_xsd
 
 
@@ -55,9 +54,7 @@ def test_real_matlab_codegen_patch_and_idempotency(real_data, tmp_path):
     assert plan.operations, "The provided real sample must contain at least one missing S/R item"
     result = apply_patch(plan, os.getenv("AUTOSAR_XSD"))
     output = result.master_folder
-    report_folder = tmp_path / "apply-report"
-    save_report(result, report_folder)
-    exported = json.loads((report_folder / "patch_report.json").read_text(encoding="utf-8"))
+    exported = result.report
     assert exported["xsd_validated"] == bool(os.getenv("AUTOSAR_XSD"))
     repeated = scan(output, source)
     assert repeated.valid and repeated.summary["ADD"] == 0

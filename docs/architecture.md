@@ -25,29 +25,28 @@ Paths are relative to `compare_tool/`.
 | `theme.py`, `resources.py` | Shared color roles and optional packaged assets |
 | `qtviewer/` | Qt UI, worker, models and rendering; the only Qt-dependent package. |
 
-## ARXML Handler
+## ARXML patch engine and Auto Fix
 
-The optional lxml-backed engine lives in `compare_tool/arxml_handler/`.
-It uses the complete AUTOSAR identity and namespace-aware XML instead of Compare's
-noise rules. It has no command line of its own: the CLI reaches it only through
-Auto Fix (below). Qt shares its planning, pre-write validation, Master locking,
-rollback, in-session undo and report export. In Qt,
-`qtviewer/repair_panel.py` (`RepairPanel`) is the one preview/apply/undo/report
-engine with two hosts: the inline repair under a Code Check finding (plan from
-`assess_fix`, re-verified before writing) and `qtviewer/arxml_handler.py`, the
-manual Master/Source/XSD page shown in a `qtviewer/tool_window.py` window from
-Tools. `MainWindow._may_write_arxml` lets a host write only while the other is
-idle and holds no recovery state; closing the app with a recovery pending shows
-the host that must revert it. The engine was
-ported from arxml_handler at `4e27ad9`.
+The optional lxml-backed engine lives in `compare_tool/arxml_handler/` (ported
+from arxml_handler at `4e27ad9`). It uses the complete AUTOSAR identity and
+namespace-aware XML instead of Compare's noise rules: planning, pre-write
+validation, Master locking, rollback and in-session undo. It has no user
+interface of its own; CLI and GUI reach it only through Auto Fix (below). In Qt,
+`CodeCheckPage` is the one writer: `plan_auto_fix` runs on a `TaskWorker` after
+every check, **Auto Fix (N)** runs `apply_auto_fix` and **Undo** runs
+`undo_auto_fix` on a worker, each followed by a recheck.
+`MainWindow._may_write_arxml` allows a write only while no compare scan, Git
+checkout or check runs; while it writes, Compare and its docks are disabled and
+closing waits. A record left in `recovery_required` keeps the window open on Code
+Check until Undo restores it; a completed write needs no prompt.
 
 `fix_suggestions.py` provides standard-library finding guidance. With lxml and
 explicit repair inputs, it stages checker files and the exact prepared patch in a
 temporary tree. Rechecking with the original policy and scope must remove the
 specific failure without new failures. The new access must match the checker
 call's owner, full references and expected mode, with a matching planned operation.
-Handler revalidates that result before Apply. Code Check reruns after Apply or Undo
-from its repair flow. Other overlapping results must be rescanned.
+Auto Fix revalidates that result before writing. Code Check reruns after Auto Fix or Undo;
+a Compare result overlapping the written folder is marked stale.
 
 Auto Fix is the one entry point for writing a repair from the CLI (and, from Phase 4,
 the GUI): `plan_auto_fix(root, check, ...) -> AutoFix` targets every FAIL finding with
@@ -116,7 +115,7 @@ User rules from `userrules.py` are guarded: a pattern matching the empty string 
 
 CURRENT policy also checks configured NVM/DEM interface packages through runnable server-call-point and required-port references, plus forbidden direct function calls in C bodies. All nine finding rules share `rules` severities in YAML/JSON. Scan and input errors stay fatal. Package policy checks interface package placement. `CurrentTreeCheck` supplies both CLI and Code Check with separate records for coverage limits, regex exclusions, skipped findings, scoped exceptions and unchecked items. Verdicts and exit codes use the findings and existing coverage rules; statuses are `PASS`, `FAIL`, `INCOMPLETE` and `NOT CHECKED`, and coverage records never create a status of their own. `consistency.RULE_CATEGORY` is the single source of checker rules: each is `codegen` (C/ARXML disagreement) or `rule` (configured policy), `_CHECKER_RULES` derives from it, and `_classify` stamps `category` on every finding (`input` for scan/input findings) for the terminal, JSON and SARIF.
 
-`qtviewer/codecheck.py` owns Code Check inputs, result filtering, evidence/source inspection and policy coverage. `CodeCheckWorker` in `qtviewer/worker.py` loads the same config and calls `current_tree_check` on a background thread. ZIP extraction stays alive for source inspection and is cleaned after the worker finishes. Compare and Code Check retain independent state; switching views does not rescan or change results. `MainWindow` has one workspace: a `QStackedWidget` (Compare page: banner and `DiffPane`; Code Check page: verdict, findings, coverage) switched by `view_tabs` and **View**, with five `QDockWidget` panels (`files_dock`, `changes_dock`; `setup_dock`, `evidence_dock`, `fix_dock` over `CodeCheckPage.panels()`). Each view saves its own `saveState(LAYOUT_VERSION)`, restored on switch and kept in `window-state.json` `layouts`; an ARXML write disables the compare page, its docks and the Code Check parts (`set_parts_enabled`). Closing waits for active workers before cleaning their sources. Source inspection reuses Compare's `DiffEditor`, `CodeHighlighter` and syntax/theme roles; full-file highlighting preserves multiline lexical state and the gutter marks the finding line.
+`qtviewer/codecheck.py` owns Code Check inputs, result filtering, evidence/source inspection and policy coverage. `CodeCheckWorker` in `qtviewer/worker.py` loads the same config and calls `current_tree_check` on a background thread. ZIP extraction stays alive for source inspection and is cleaned after the worker finishes. Compare and Code Check retain independent state; switching views does not rescan or change results. `MainWindow` has one workspace: a `QStackedWidget` (Compare page: banner and `DiffPane`; Code Check page: verdict, findings, coverage) switched by `view_tabs` and **View**, with four `QDockWidget` panels (`files_dock`, `changes_dock`; `setup_dock`, `evidence_dock` over `CodeCheckPage.panels()`). Each view saves its own `saveState(LAYOUT_VERSION)`, restored on switch and kept in `window-state.json` `layouts`; an Auto Fix write disables the compare page and its docks. Closing waits for active workers before cleaning their sources. Source inspection reuses Compare's `DiffEditor`, `CodeHighlighter` and syntax/theme roles; full-file highlighting preserves multiline lexical state and the gutter marks the finding line.
 
 `--check-current` bypasses diff/HTML and checks one source. `CurrentTreeCheck` owns consistency status/exit codes; `main._exit_code` combines them with comparison results:
 

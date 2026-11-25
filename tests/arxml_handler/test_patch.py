@@ -9,7 +9,7 @@ from compare_tool.arxml_handler import file_transaction
 from compare_tool.arxml_handler import patch_engine
 from compare_tool.arxml_handler.arxml_parser import Dataset, PatcherError, semantic
 from compare_tool.arxml_handler.diff_engine import scan
-from compare_tool.arxml_handler.patch_engine import apply_patch, revert_patch, save_report
+from compare_tool.arxml_handler.patch_engine import apply_patch, revert_patch
 
 
 def multi_file_plan(inputs):
@@ -72,10 +72,7 @@ def test_tc17_invalid_input_never_writes(inputs):
     with pytest.raises(PatcherError, match="Preflight blocked"):
         apply_patch(plan)
     assert Dataset.load(master).manifest() == before
-    report_path = unused.parent / "error-report"
-    save_report(plan, report_path, "blocked")
-    assert not list(report_path.glob("*.arxml"))
-    assert json.loads((report_path / "patch_report.json").read_text())["errors"]
+    assert plan.report("blocked")["errors"]
 
 
 def test_tc18_xsd_failure_never_writes_or_creates_backup(inputs, monkeypatch):
@@ -90,22 +87,6 @@ def test_tc18_xsd_failure_never_writes_or_creates_backup(inputs, monkeypatch):
         apply_patch(scan(master, source), "schema.xsd")
     assert Dataset.load(master).manifest() == before
     assert not (master.parent / ".arxml-patcher-backups").exists()
-
-
-def test_report_export_failure_preserves_successful_apply_and_undo(inputs, monkeypatch):
-    master, source, plan = multi_file_plan(inputs)
-    result = apply_patch(plan)
-    patched = Dataset.load(master).manifest()
-
-    def fail(*args):
-        raise OSError("Disk full")
-
-    monkeypatch.setattr(patch_engine, "_write_reports", fail)
-    with pytest.raises(OSError, match="Disk full"):
-        save_report(result, master.parent / "report")
-    assert Dataset.load(master).manifest() == patched
-    revert_patch(result)
-    assert scan(master, source).summary["ADD"] == 5
 
 
 def snapshot(folder):

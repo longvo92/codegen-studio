@@ -7,16 +7,15 @@ from pprint import pformat
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFontDatabase, QTextCursor
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout,
-                               QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QPlainTextEdit, QProgressBar,
                                QPushButton, QSplitter, QTabWidget, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import theme
 from ..messages import Message
-from ..fix_suggestions import (FixAssessment, assess_auto_fix, assess_fix, candidate, fail_counts,
-                               finding_key, suggestion)
+from ..fix_suggestions import (AutoFixError, apply_auto_fix, auto_fix_suggestion, fail_counts,
+                               plan_auto_fix, undo_auto_fix)
 from ..zipsource import is_zip
 from ..consistency import CATEGORY_LABEL, CHECKER_SCOPE, ignored_explanation
 from ..scanner import read_text
@@ -24,7 +23,6 @@ from ..syntax import language_for
 from .diffpane import DiffEditor
 from .i18n import Texts
 from .highlight import CodeHighlighter
-from .repair_panel import RepairPanel
 from .settings import (YamlSettings, load_code_check_defaults, preference_store,
                        save_code_check_defaults)
 from .worker import CodeCheckWorker, TaskWorker
@@ -48,6 +46,8 @@ class CodeCheckPage(QWidget):
     """Own inputs/results independently of Compare, including incomplete coverage."""
 
     activity_changed = Signal()
+    # an Auto Fix or Undo wrote into this folder (Compare results there are stale)
+    written = Signal(str)
 
     def __init__(self, current_source, parent=None, texts=None, *, settings=None,
                  may_check=lambda: True, temporary_source=lambda _path: False,
@@ -67,17 +67,17 @@ class CodeCheckPage(QWidget):
         self._result_path = ''
         self._current_source = current_source
         self.worker = None
+        # Auto Fix: the decision for the shown result (``plan_auto_fix`` on a
+        # worker), the running write (apply or undo), and the last write of
+        # this session that Undo reverts. One writer: this page.
         self.fix_worker = None
-        self.assessment = None
-        self.fix_pending = False
+        self.write_worker = None
+        self.auto_fix = None
+        self.undo_record = None
+        self._fix_message = ''
         self.may_check = may_check
+        self.may_write = may_write
         self.repair_settings = repair_settings
-        # the detected inputs: the current FixSources, older ones waiting until
-        # no plan or write uses their staged copy, and the last Master found --
-        # kept so Undo still reaches it after the repaired finding is gone
-        self._sources = None
-        self._retired = []
-        self.fix_master_path = None
         self.temporary_source = temporary_source
         self.context = None
         self._recheck_baseline = None
@@ -184,7 +184,27 @@ class CodeCheckPage(QWidget):
         filters.addWidget(self.search, 1)
         self.visible_count = QLabel(self._text(self._count_text))
         filters.addWidget(self.visible_count)
+        # the whole repair: one button that fixes every codegen error at once,
+        # and one that reverts the last such write of this session
+        self.auto_fix_button = QPushButton()
+        self.auto_fix_button.setObjectName('autoFix')
+        self.auto_fix_button.clicked.connect(self._apply_fix)
+        self.undo_button = self._text.widget(QPushButton, 'Undo')
+        self.undo_button.setObjectName('undoFix')
+        self.undo_button.clicked.connect(self._undo_fix)
         finding_layout.addLayout(filters)
+        # why Auto Fix is off, or what the last write did -- never a path
+        self.fix_status = QLabel()
+        self.fix_status.setObjectName('fixStatus')
+        self.fix_status.setWordWrap(True)
+        self.fix_status.setTextFormat(Qt.PlainText)
+        self.fix_status.hide()
+        fix_row = QHBoxLayout()
+        fix_row.addWidget(self.auto_fix_button)
+        fix_row.addWidget(self.undo_button)
+        fix_row.addWidget(self.fix_status, 1)
+        fix_row.addStretch()   # buttons keep their size while the status is hidden
+        finding_layout.addLayout(fix_row)
         self.findings = QTreeWidget()
         self._text.bind_labels(self.findings.setHeaderLabels, ['Result', 'Rule / Reason', 'File', 'Line', 'Function / Runnable', 'API / Access'])
         self.findings.setRootIsDecorated(False)
@@ -226,54 +246,17 @@ class CodeCheckPage(QWidget):
         self.evidence_panel.addWidget(source_box)
         self.evidence_panel.setSizes([220, 380])
 
-        # suggested fix: shown for a fixable FAIL, kept while a repair is
-        # loaded, writing, undoable or waiting for recovery
-        self.fix_panel = QWidget()
-        self.fix_panel.setObjectName('checkFix')
-        fix_layout = QVBoxLayout(self.fix_panel)
-        fix_layout.setContentsMargins(8, 8, 8, 8)
-        self.fix_placeholder = self._text.widget(QLabel, 'Select a failed finding with a suggested fix.')
-        self.fix_placeholder.setWordWrap(True)
-        fix_layout.addWidget(self.fix_placeholder)
-        self.fix_group = QGroupBox()   # the dock is titled 'Suggested fix'
-        fix_form = QFormLayout(self.fix_group)
-        # Master and Source are found, not typed or shown: each Code Check run
-        # scans the generated-code layout and its Model version stamps
-        # (fix_sources.py); only a reason not to fix reaches the note below
-        self.fix_note = QLabel()
-        self.fix_note.setWordWrap(True)
-        self.fix_note.setTextFormat(Qt.PlainText)
-        fix_form.addRow(self.fix_note)
-        self.preview_fix = self._text.widget(QPushButton, 'Preview fix')
-        self.preview_fix.clicked.connect(self._open_fix)
-        fix_form.addRow(self.preview_fix)
-        # the repair is applied right here, under the finding it fixes; the
-        # manual ARXML Handler is a separate tool window
-        self.repair_panel = RepairPanel(self._text, may_write, self._repair_paths, self.fix_group,
-                                        protected_source=temporary_source, manual=False)
-        self.repair_panel.setMinimumHeight(220)
-        self.repair_panel.hide()
-        self.repair_panel.activity_changed.connect(self._repair_activity)
-        fix_form.addRow(self.repair_panel)
-        self.fix_group.hide()
-        fix_layout.addWidget(self.fix_group, 1)
-        fix_layout.addStretch()
-
         self.source.textChanged.connect(self._source_changed)
         for edit in (self.ignore, self.excludes):
             edit.textChanged.connect(self._scope_changed)
         self.refresh_current()
         self._inputs_changed()
+        self._refresh_fix()
         self.apply_theme()
 
     def panels(self):
         """The parts the main window docks around this page."""
-        return self.setup_panel, self.evidence_panel, self.fix_panel
-
-    def set_parts_enabled(self, enabled):
-        self.setEnabled(enabled)
-        for panel in self.panels():
-            panel.setEnabled(enabled)
+        return self.setup_panel, self.evidence_panel
 
     def _text_box(self, placeholder):
         box = QPlainTextEdit()
@@ -320,9 +303,7 @@ class CodeCheckPage(QWidget):
 
     def invalidate_check(self):
         self._set_status('STALE — run again', 'state-busy')
-        self.assessment = None
-        self._drop_repair_plan('Run Code Check again before applying a repair.')
-        self._retire_sources()
+        self._drop_fix()
         self._clear_source('Run Code Check again before inspecting source.')
         self._refresh_fix()
 
@@ -357,11 +338,6 @@ class CodeCheckPage(QWidget):
                             tuple(line.strip() for line in self.excludes.toPlainText().splitlines()
                                   if line.strip()), self.ignore.text().strip())
 
-    def recheck(self, repair_context):
-        context, config = repair_context
-        baseline = self.check if self.context == context else None
-        self.start_check(context, baseline=baseline, config=config)
-
     def start_check(self, context=None, *, baseline=None, config=None):
         context = context if isinstance(context, CheckContext) else self.input_context()
         if self.is_running() or not self.may_check() or not context.source:
@@ -369,11 +345,10 @@ class CodeCheckPage(QWidget):
         if config is None and isinstance(self._settings, YamlSettings) and not context.policy:
             config = deepcopy(self._settings.config['code_check']['policy'])
         self.cleanup()
-        self._drop_repair_plan('Preview the fix again: Code Check ran again.')
-        self._release_sources()
+        if baseline is None:
+            self._fix_message = ''   # a new check, not the recheck after a write
         self.context = context
         self._recheck_baseline = baseline
-        self.assessment = None
         source, config_path, exclude = context.source, context.policy, context.exclude
         self._run_policy_path = config_path
         self._run_config = str(Path(config_path).resolve()) if config_path else (
@@ -421,7 +396,7 @@ class CodeCheckPage(QWidget):
         if self.check is not None and self.context != self.input_context():
             self.invalidate_check()
         self.activity_changed.emit()
-        self._evaluate_fix()
+        self._plan_fix()
 
     def _done(self, check, root):
         self.check, self.root = check, Path(root)
@@ -505,7 +480,6 @@ class CodeCheckPage(QWidget):
         self._set_defaults_status(self._defaults_status)
         self._set_summary(self._summary_text)
         self._set_count(self._count_text)
-        self.repair_panel.retranslate()
         if self._result_path:
             self.result_source.setText(tr('Results for: {}', self._result_path))
         if self.check:
@@ -565,7 +539,7 @@ class CodeCheckPage(QWidget):
             # the same type words the terminal prints after the location
             lines.append(tr('Type') + ': ' + tr(CATEGORY_LABEL[finding['category']]))
         if severity in ('FAIL', 'WARN', 'IGNORED', 'UNCHECKED'):
-            fix = suggestion(finding, self.assessment)
+            fix = auto_fix_suggestion(finding, self.auto_fix)
             if fix:
                 lines.append(tr('Suggested fix') + ': ' + tr(fix))
         if severity == 'IGNORED':
@@ -585,7 +559,6 @@ class CodeCheckPage(QWidget):
 
     def _select_finding(self):
         item = self.findings.currentItem()
-        self._refresh_fix()
         if item is None:
             return
         severity, finding = self._rows[item.data(0, Qt.UserRole)]
@@ -617,158 +590,152 @@ class CodeCheckPage(QWidget):
         except Exception as e:
             self._clear_source(Message('Source could not be read: {}', e))
 
-    def _repair_paths(self):
-        staged = self._sources.staged if self._sources is not None else None
-        return (str(self.fix_master_path or ''), str(staged or ''),
-                self.repair_settings().get('xsd') or None)
+    # --- Auto Fix -------------------------------------------------------------
 
-    def _retire_sources(self):
-        if self._sources is not None:
-            self._retired.append(self._sources)
-            self._sources = None
-        self._release_sources()
+    @property
+    def writing(self):
+        """An Auto Fix or Undo is writing ARXML into CURRENT right now."""
+        return self.write_worker is not None
 
-    def _release_sources(self, force=False):
-        """Remove staged Source copies nothing uses any more. A loaded plan
-        or a running write reads its Source again, so that one waits."""
-        panel = self.repair_panel
-        keep = []
-        for sources in self._retired:
-            staged = sources.staged
-            in_use = staged is not None and (panel.worker is not None or (
-                panel.plan is not None and Path(panel.plan.source.folder) == Path(staged).resolve()))
-            if in_use and not force:
-                keep.append(sources)
-            else:
-                sources.close()
-        self._retired = keep
-
-    def release_repair_sources(self):
-        """Closing the window: every staged copy goes."""
-        self._retire_sources()
-        self._release_sources(force=True)
-
-    def repair_settings_changed(self):
-        """Codegen folder or XSD changed in Settings: find the inputs again,
-        without calling the check itself stale."""
-        self.assessment = None
-        self._drop_repair_plan('Preview the fix again: repair settings changed.')
-        self._retire_sources()
-        self.fix_pending = self.fix_worker is not None
-        self._evaluate_fix()
-
-    def _drop_repair_plan(self, message='Preview the fix again: its inputs changed.'):
-        """A plan belongs to the check and folders it was verified against;
-        undo data survives, so a written repair can always be reverted."""
-        panel = self.repair_panel
-        if panel.has_plan and panel.worker is None:
-            panel.invalidate(message)
-
-    def _repair_activity(self):
-        self.activity_changed.emit()
-        self._release_sources()
-        self._refresh_fix()
-
-    def _repair_active(self):
-        """The panel holds something the reviewer must still be able to reach:
-        a plan to apply, a running write, an undo or a recovery."""
-        panel = self.repair_panel
-        return bool(panel.has_plan or panel.worker or panel.revert.isEnabled()
-                    or panel.recovery_required)
-
-    def _repair_is_available(self):
-        return (self.worker is not None and self.check is not None and self.context is not None
-                and self._status_text != 'STALE — run again' and not self.is_running()
+    def _writable(self):
+        """Auto Fix writes only into a real folder the reviewer opened, never
+        into a ZIP extraction or a Git revision checkout."""
+        return (self.context is not None and self.root is not None
                 and not is_zip(Path(self.context.source))
                 and not self.temporary_source(self.root))
 
-    def _evaluate_fix(self):
+    def _drop_fix(self):
+        """The decision belongs to the check it was made for."""
+        if self.auto_fix is not None:
+            self.auto_fix.close()
+            self.auto_fix = None
+        self._fix_ticket = None
+
+    def repair_settings_changed(self):
+        """Codegen folder or XSD changed in Settings: decide again, without
+        calling the check itself stale."""
+        self._drop_fix()
+        self._plan_fix()
+
+    def _plan_fix(self):
         self._refresh_fix()
-        if self.fix_worker or not self.may_check() or not self._repair_is_available():
-            return
-        if not any(candidate(f) for f in self.check.findings):
+        if (self.fix_worker is not None or self.writing or self.check is None
+                or self.worker is None or self.is_running()
+                or self._status_text == 'STALE — run again'):
             return
         context, check, root, config = self.context, self.check, self.root, self.worker.config
         settings = dict(self.repair_settings())
+        writable = self._writable()
         self._fix_ticket = (check, settings)
-        self._fix_config = config
-        self.fix_pending = False
         self.fix_worker = TaskWorker(
-            lambda: assess_auto_fix(root, check, config, context.exclude, context.ignore,
-                                    codegen_root=settings.get('codegen_root', ''),
-                                    xsd=settings.get('xsd') or None),
+            lambda: plan_auto_fix(root, check, config, context.exclude, context.ignore,
+                                  codegen_root=settings.get('codegen_root', ''),
+                                  xsd=settings.get('xsd') or None, writable=writable),
             self)
-        self.fix_worker.finished.connect(self._fix_finished)
+        self.fix_worker.finished.connect(self._fix_planned)
         self.fix_worker.start()
         self.activity_changed.emit()
         self._refresh_fix()
 
-    def _fix_finished(self):
+    def _fix_planned(self):
         worker, self.fix_worker = self.fix_worker, None
-        check, settings = self._fix_ticket
-        result = worker.result if not worker.error else None
-        sources = getattr(result, 'sources', None)
-        if (self.check is check and dict(self.repair_settings()) == settings
-                and self._repair_is_available() and not self.fix_pending):
-            self._retire_sources()
-            if worker.error:
-                self.assessment = FixAssessment(Message('ARXML repair could not be verified: {}', worker.error))
-            else:
-                self.assessment = result
-                self._sources = sources
-                if sources is not None and sources.master is not None:
-                    self.fix_master_path = sources.master
-        elif sources is not None:
-            sources.close()   # a stale result: nothing will ever use its copy
+        result = worker.result if worker.error is None else None
+        ticket = getattr(self, '_fix_ticket', None)
+        current = (ticket is not None and ticket[0] is self.check
+                   and ticket[1] == dict(self.repair_settings())
+                   and self._status_text != 'STALE — run again')
+        if current:
+            if self.auto_fix is not None:
+                self.auto_fix.close()
+            self.auto_fix = result
+            if worker.error is not None:
+                self._fix_message = Message('Auto Fix could not be decided: {}', worker.error)
+        elif result is not None:
+            result.close()   # made for a result that is gone
         worker.deleteLater()
         self.activity_changed.emit()
         self._refresh_fix()
-        if self.fix_pending:
-            self._evaluate_fix()
+        if not current and self.check is not None and self.auto_fix is None:
+            self._plan_fix()   # the settings changed while it ran: decide again
+
+    def _apply_fix(self):
+        fix = self.auto_fix
+        if not self.auto_fix_button.isEnabled() or fix is None or not fix.available:
+            return
+        self._start_write(lambda: apply_auto_fix(fix), 'apply')
+
+    def _undo_fix(self):
+        record = self.undo_record
+        if not self.undo_button.isEnabled() or record is None:
+            return
+        self._start_write(lambda: undo_auto_fix(record), 'undo')
+
+    def _start_write(self, task, action):
+        self._write_action = action
+        self._write_context = (self.context, self.worker.config if self.worker else None,
+                               self.check)
+        self.write_worker = TaskWorker(task, self)
+        self.write_worker.finished.connect(self._write_finished)
+        self.write_worker.start()
+        self._fix_message = 'Auto Fix is writing ARXML…' if action == 'apply' else 'Undoing Auto Fix…'
+        self.activity_changed.emit()
+        self._refresh_fix()
+
+    def _write_finished(self):
+        worker, self.write_worker = self.write_worker, None
+        action, (context, config, check) = self._write_action, self._write_context
+        error = worker.error
+        worker.deleteLater()
+        # the plan is spent either way: the next decision comes from the recheck
+        self._drop_fix()
+        if error is None:
+            if action == 'apply':
+                self.undo_record = worker.result
+                self._fix_message = Message('Auto Fix changed {} ARXML file(s).',
+                                            len(worker.result.changed_files))
+            else:
+                self.undo_record = None
+                self._fix_message = 'Auto Fix undone.'
+        else:
+            message = error.message if isinstance(error, AutoFixError) else Message(
+                'Auto Fix could not write: {}', error)
+            result = getattr(error, 'result', None)
+            if action == 'apply' and result is not None and result.can_revert:
+                # a half-written CURRENT: Undo is the way back, keep it
+                self.undo_record = result
+                message = Message('{} Use Undo to restore the files.', message)
+            self._fix_message = message
+        self.activity_changed.emit()
+        self._refresh_fix()
+        if context is not None and self.may_check():
+            # always check again: what the write changed is what counts
+            self.start_check(context, baseline=check, config=config)
+        self.written.emit(str(self.undo_record.master_folder) if self.undo_record is not None
+                          else context.source if context is not None else '')
 
     def _refresh_fix(self):
-        item = self.findings.currentItem()
-        finding = self._rows[item.data(0, Qt.UserRole)][1] if item is not None else None
-        relevant = bool(finding and item.text(0) == 'FAIL' and candidate(finding))
-        active = self._repair_active()
-        self.fix_group.setVisible(relevant or active)
-        self.fix_placeholder.setVisible(not (relevant or active))
-        self.repair_panel.setVisible(active)
-        editable = self.repair_panel.editable
-        if not relevant:
-            self.preview_fix.setEnabled(False)
-            self.preview_fix.setVisible(False)
-            self.fix_note.setVisible(False)
-            return
-        self.preview_fix.setVisible(True)
-        self.fix_note.setVisible(True)
-        allowed = self._repair_is_available() and editable
-        valid = allowed and self.assessment and finding_key(finding) in self.assessment.related
-        self.preview_fix.setEnabled(bool(valid) and not self.fix_worker)
-        self.fix_note.setText(self._text(
-            'Run Code Check on a working folder to preview a repair.' if not allowed
-            else 'Looking for the generated ARXML and checking the repair…' if self.fix_worker
-            else suggestion(finding, self.assessment) or ''))
-        self._show_details('FAIL', finding)
-
-    def _open_fix(self):
-        if not self.preview_fix.isEnabled():
-            return
-        item = self.findings.currentItem()
-        finding = self._rows[item.data(0, Qt.UserRole)][1]
-        key = finding_key(finding)
-        plan = self.assessment.plan
-        master, source = self.assessment.sources.master, self.assessment.sources.staged
-        context, check, root, config = self.context, self.check, self.root, self._fix_config
-
-        def verify(xsd):
-            assessment = assess_fix(root, master, source, check, config,
-                                    context.exclude, context.ignore, plan=plan, xsd=xsd)
-            if key not in assessment.related:
-                raise ValueError(str(assessment.status))
-
-        if self.repair_panel.load_repair(plan, self.assessment.related[key], verify, (context, config)):
-            self._refresh_fix()
+        tr = self._text
+        fix = self.auto_fix
+        busy = self.writing or self.fix_worker is not None or self.is_running()
+        count = fix.count if fix is not None and fix.available else 0
+        self.auto_fix_button.setText(tr('Auto Fix ({})', count) if count else tr('Auto Fix'))
+        self.auto_fix_button.setEnabled(bool(count) and not busy and self.may_write())
+        self.undo_button.setEnabled(self.undo_record is not None and self.undo_record.can_revert
+                                    and not busy and self.may_write())
+        if self.writing:
+            status = self._fix_message
+        elif self.fix_worker is not None:
+            status = 'Checking whether Auto Fix can repair the codegen errors…'
+        elif fix is not None and fix.blockers:
+            status = Message('{}: {}', fix.summary(), fix.blockers[0])
+        else:
+            status = self._fix_message
+        tooltip = (tr(fix.blockers[0]) if fix is not None and fix.blockers and not count
+                   else tr('Fix every codegen error at once, then check again.'))
+        self.auto_fix_button.setToolTip(tooltip)
+        self.undo_button.setToolTip(tr('Revert the last Auto Fix of this session.'))
+        self.fix_status.setText(tr(status) if status else '')
+        self.fix_status.setVisible(bool(status))
 
     def _clear_source(self, message=''):
         self.source_highlighter.configure(None, repaint=False)
@@ -811,8 +778,7 @@ class CodeCheckPage(QWidget):
             item.setForeground(0, QBrush(QColor(theme.c(role))))
 
     def cleanup(self):
-        self.fix_pending = False
-        self._retire_sources()
+        self._drop_fix()
         if self.worker and not self.worker.isRunning():
             self.worker.cleanup()
             self.worker.deleteLater()

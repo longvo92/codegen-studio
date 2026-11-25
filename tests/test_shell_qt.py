@@ -165,9 +165,9 @@ class TestShellWindow(unittest.TestCase):
 
     def test_menu_bar_holds_every_command_in_order(self):
         win = self.window()
-        file_, view, tools, settings, help_ = self.menus(win)
-        self.assertEqual([m.title() for m in (file_, view, tools, settings, help_)],
-                         ['File', 'View', 'Tools', 'Settings', 'Help'])
+        file_, view, settings, help_ = self.menus(win)
+        self.assertEqual([m.title() for m in (file_, view, settings, help_)],
+                         ['File', 'View', 'Settings', 'Help'])
         self.assertEqual([a for a in file_.actions() if not a.isSeparator() and not a.menu()],
                          [win.act_open, win.act_git, win.act_export, win.act_quit])
         self.assertIs(next(a for a in file_.actions() if a.menu()).menu(), win.recent_menu)
@@ -175,7 +175,6 @@ class TestShellWindow(unittest.TestCase):
                          [win.act_view_compare, win.act_view_check,
                           *(dock.toggleViewAction() for dock in win.docks),
                           win.act_hide_identical, win.act_reset_layout])
-        self.assertEqual(tools.actions(), [win.act_arxml_tool])
         self.assertEqual([a.menu().title() for a in settings.actions() if a.menu()],
                          ['Language', 'Theme'])
         self.assertEqual([a for a in help_.actions() if not a.isSeparator()],
@@ -187,21 +186,14 @@ class TestShellWindow(unittest.TestCase):
         self.assertEqual({a.shortcut().toString() for a in (win.act_open, win.act_git, win.act_quit)},
                          {'Ctrl+O', 'Ctrl+G', 'Ctrl+Q'})
 
-    def test_view_and_tools_switch_workspaces_and_keep_checks_in_sync(self):
+    def test_view_switches_workspaces_and_keeps_checks_in_sync(self):
         win = self.window()
         self.assertTrue(win.act_view_compare.isChecked())
         win.act_view_check.trigger()
         self.assertIs(win.views.currentWidget(), win.code_check)
         self.assertFalse(win.act_view_compare.isChecked())
-        self.assertEqual(win.views.count(), 2)  # ARXML Handler is a tool window, not a tab
-        win.act_arxml_tool.trigger()
-        self.assertTrue(win.arxml_window.isVisible())
-        self.assertIs(win.arxml_window.centralWidget(), win.arxml_handler)
-        self.assertEqual(win.arxml_window.windowTitle(), 'ARXML Handler — CodeGen Studio')
-        self.assertIs(win.views.currentWidget(), win.code_check)
-        win.arxml_window.close()  # closing only hides it; paths and undo survive
-        self.assertFalse(win.arxml_window.isVisible())
-        self.assertIn('arxml_handler', win.window_state.tools)
+        self.assertEqual(win.views.count(), 2)
+        self.assertFalse(hasattr(win, 'arxml_window'))   # no ARXML Handler window any more
         win.views.setCurrentIndex(0)
         self.assertTrue(win.act_view_compare.isChecked())
 
@@ -210,7 +202,7 @@ class TestShellWindow(unittest.TestCase):
         language = next(a for a in win.language_group.actions() if a.data() == 'vi')
         language.trigger()
         self.assertEqual([m.title() for m in self.menus(win)],
-                         ['File', 'Xem', 'Công cụ', 'Cài đặt', 'Trợ giúp'])
+                         ['File', 'Xem', 'Cài đặt', 'Trợ giúp'])
         self.assertTrue(language.isChecked())
         saved = app_config.load(self.path)
         self.assertEqual(saved['appearance']['language'], 'vi')

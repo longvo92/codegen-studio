@@ -41,8 +41,8 @@ Compare a BASELINE with CURRENT and review their differences.
 The **Settings** menu switches language and theme directly and opens the
 Settings dialog, which imports/exports YAML config. Import edits a draft; Save
 applies it and remembers it for the next launch. **View** switches between
-Compare (**Ctrl+1**) and Code Check (**Ctrl+2**); **Tools** opens the ARXML
-Handler. **Help** holds this guide, the release notes and About.
+Compare (**Ctrl+1**) and Code Check (**Ctrl+2**). **Help** holds this guide,
+the release notes and About.
 
 **Modified**, **Added** and **Deleted** need review. **Comment** and
 **Unimportant** contain only comments or generator noise. **Not compared**
@@ -83,20 +83,15 @@ justifications. Compare and Code Check keep separate inputs and results when you
 Every panel can be closed, moved or shown from **View** in either view; **View →
 Reset layout** restores the current view's panels.
 
-## ARXML Handler
+## Auto Fix
 
-Open **Tools → ARXML Handler…**. Select separate Master and generated Source
-folders, or choose **Fill from Code Check**, then choose **Preview Changes**. Review all proposed S/R additions and blockers before **Update Master**.
-Set a local AUTOSAR 00047 XSD in **Settings → Code Check → ARXML repair** for optional schema validation. **Undo Last Update**
-restores the latest update during this session. **Save Report** exports text and JSON.
-
-In **Code Check**, open a failed finding to see **Suggested fix**. For missing S/R
-definitions the tool finds Master in CURRENT and the generated ARXML whose Model
-version matches the code (in the codegen folder from Settings, or around CURRENT),
-and verifies a patch on a temporary copy. If nothing matches, it says why.
-Open **Preview fix** when available: the patch appears below the finding, where
-**Update Master** and **Undo Last Update** apply it. Code Check reruns after
-applying or undoing that repair.
+**Auto Fix (N)** above the findings fixes every codegen error at once by adding
+the declarations the generated ARXML has (its Model version must match the
+code), then runs Code Check again. It is all or nothing: if one codegen error
+cannot be fixed, nothing is written and the button's tooltip and the line under
+the findings say why. Rule violations stay as they are. A ZIP or Git revision is
+never changed. **Undo** reverts the last Auto Fix of this session. Set the
+codegen folder and an optional AUTOSAR XSD in **Settings → Code Check → ARXML repair**.
 
 ## CLI
 
@@ -138,8 +133,8 @@ GUIDE_VI = """
 
 Menu **Cài đặt** đổi ngôn ngữ và theme trực tiếp, và mở hộp thoại Cài đặt để
 nhập/xuất config YAML. Bấm **Lưu** để áp dụng ngay và ghi nhớ cho lần mở sau.
-**Xem** chuyển giữa So sánh (**Ctrl+1**) và Code Check (**Ctrl+2**); **Công cụ**
-mở Xử lý ARXML. **Trợ giúp** chứa hướng dẫn này, ghi chú phát hành và Giới thiệu.
+**Xem** chuyển giữa So sánh (**Ctrl+1**) và Code Check (**Ctrl+2**). **Trợ giúp**
+chứa hướng dẫn này, ghi chú phát hành và Giới thiệu.
 
 **Modified**, **Added** và **Deleted** cần review. **Comment** và
 **Unimportant** chỉ chứa thay đổi comment hoặc generator noise.
@@ -179,21 +174,15 @@ exception theo phạm vi cùng lý do áp dụng. Hai view giữ riêng input v�
 Mỗi panel có thể đóng, di chuyển hoặc bật lại từ **Xem** ở cả hai view; **Xem →
 Khôi phục bố cục** đưa panel của view hiện tại về mặc định.
 
-## Xử lý ARXML
+## Auto Fix
 
-Mở **Công cụ → Xử lý ARXML…**. Chọn thư mục Master và Source đã generate tách biệt,
-hoặc bấm **Lấy từ Code Check**, rồi bấm **Xem trước thay đổi**.
-Review toàn bộ bổ sung S/R và lỗi chặn trước khi **Cập nhật Master**. Có thể đặt
-XSD AUTOSAR 00047 cục bộ trong **Cài đặt → Code Check → Sửa ARXML**. **Hoàn tác lần cập nhật gần nhất** chỉ có hiệu lực trong
-phiên. **Lưu báo cáo** xuất text và JSON.
-
-Trong **Code Check**, chọn finding lỗi để xem **Đề xuất sửa**. Với lỗi thiếu định
-nghĩa S/R, tool tự tìm Master trong CURRENT và ARXML đã generate có Model version
-khớp với code (trong thư mục codegen ở Cài đặt, hoặc quanh CURRENT) rồi kiểm chứng
-trên bản sao tạm. Nếu không có bản khớp, tool nói rõ lý do. Bấm **Xem trước
-bản sửa** khi khả dụng: bản sửa hiện ngay dưới finding, nơi **Cập nhật Master** và
-**Hoàn tác lần cập nhật gần nhất** áp dụng nó. Code Check tự chạy lại sau khi cập
-nhật hoặc hoàn tác.
+**Auto Fix (N)** phía trên danh sách finding sửa một lần toàn bộ lỗi codegen bằng
+cách bổ sung các khai báo có trong ARXML đã generate (Model version phải khớp với
+code), rồi tự chạy lại Code Check. Auto Fix là all-or-nothing: chỉ cần một lỗi
+codegen không sửa được thì không ghi gì, tooltip của nút và dòng dưới danh sách
+nói rõ lý do. Vi phạm rule giữ nguyên. ZIP hoặc Git revision không bao giờ bị
+sửa. **Hoàn tác** khôi phục lần Auto Fix gần nhất trong phiên. Đặt thư mục codegen
+và XSD AUTOSAR tùy chọn trong **Cài đặt → Code Check → Sửa ARXML**.
 
 ## CLI
 

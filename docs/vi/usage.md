@@ -135,7 +135,6 @@ Mọi lệnh nằm trên thanh menu:
 |---|---|
 | **File** | Mở thư mục…, So sánh với Git…, Nguồn gần đây, Xuất report…, Thoát |
 | **Xem** | View So sánh / Code Check, từng panel, Ẩn file Identical, Khôi phục bố cục |
-| **Công cụ** | Xử lý ARXML… |
 | **Cài đặt** | Cài đặt…, Policy Code Check…, Quy tắc Compare…, Tùy chọn report… (mở hộp thoại ở trang tương ứng), Ngôn ngữ, Theme |
 | **Trợ giúp** | Hướng dẫn sử dụng, Ghi chú phát hành (English), Giới thiệu |
 
@@ -168,7 +167,7 @@ Mở thư mục, So sánh với Git và Xuất report chỉ nằm trong menu **F
 So sánh và Code Check dùng chung một cửa sổ. Thanh chuyển dưới menu (hoặc **Xem**, `Ctrl+1` / `Ctrl+2`) đưa một view lên trước:
 
 - **So sánh**: phần diff, cùng các panel **Cây file** và **Thay đổi chính**. Regeneration advisory nằm trong HTML report và output terminal.
-- **Code Check**: danh sách finding, cùng các panel **Check setup**, **Bằng chứng** và **Đề xuất sửa**.
+- **Code Check**: danh sách finding với **Auto Fix** và **Hoàn tác**, cùng các panel **Check setup** và **Bằng chứng**.
 
 Mỗi panel có thể đóng, di chuyển, tách nổi hoặc gộp tab, và menu **Xem** bật/tắt bất kỳ panel nào ở cả hai view, ví dụ đặt **Bằng chứng** cạnh diff. Mỗi view tự nhớ bố cục của mình, kể cả cho lần mở sau; **Xem → Khôi phục bố cục** đưa view hiện tại về mặc định.
 
@@ -180,46 +179,22 @@ Chọn **Code Check** để kiểm tra một snapshot CURRENT độc lập với
 
 **Findings** liệt kê rule lỗi, cảnh báo, mục chưa kiểm tra hoặc bị bỏ qua, finding bị skip và ngoại lệ theo phạm vi, kèm vị trí nguồn. **Coverage & policy** hiển thị call đã check, phạm vi và setting áp dụng. Hai view giữ input và kết quả khi chuyển qua lại. Chạy lại check sau khi đổi input. Xem [Consistency check](#consistency-check) để biết rule và giới hạn coverage dùng chung cho CLI/GUI.
 
-### ARXML Handler và đề xuất sửa
+### Auto Fix
 
-**Công cụ → Xử lý ARXML…** mở trình xử lý trong cửa sổ riêng; đóng cửa sổ vẫn giữ các ô và dữ liệu hoàn tác trong phiên. **Lấy từ Code Check** (tự chạy khi cả hai ô đang trống) điền Master và Source theo đúng cách Code Check tìm; hai ô vẫn sửa tay được. Trình này bổ sung datatype S/R và dependency, datatype mapping, interface,
-R/P port, assembly/delegation connector, data element, ComSpec và runnable access
-từ **Source ARXML** đã generate vào **Master**. Chọn hai thư mục tách biệt,
-không lồng nhau, mỗi thư mục chứa một bộ định nghĩa nhất quán. Source chỉ được đọc.
-Bấm **Xem trước thay đổi** để kiểm tra toàn bộ mục bổ sung, file đích, cảnh báo
-và lỗi chặn. **Cập nhật Master** ghi trực tiếp khi toàn bộ kế hoạch hợp lệ và
-có bổ sung. Trong terminal, dùng [Auto Fix](#auto-fix-trong-terminal).
+Khi C và ARXML không khớp vì thiếu khai báo ARXML, **Auto Fix (N)** phía trên danh sách finding sửa một lần N lỗi codegen rồi tự chạy lại Code Check. **Hoàn tác** bên cạnh khôi phục lần Auto Fix gần nhất trong phiên. Không cần thao tác gì thêm; không có bước xem trước hay xác nhận.
 
-Code Check hiển thị **Đề xuất sửa** cho các finding được hỗ trợ. Với lỗi thiếu
-định nghĩa S/R, tool tự tìm cả hai input, không cần nhập:
-
-- **Master** là thư mục trong CURRENT có ARXML định nghĩa runnable bị lỗi (với bản giao là `<Project>/arxml`).
-- **Source** là ARXML vừa generate của model sinh ra lời gọi lỗi. Model và **Model version** lấy từ header của file C đó. Tool tìm `<Model>_autosar_rtw/<Model>_component.arxml` trong thư mục codegen đặt ở **Cài đặt → Code Check → Sửa ARXML**, hoặc khi để trống thì tự dò quanh CURRENT (CURRENT và tối đa ba thư mục cha, sâu ba cấp, tối đa 3000 thư mục; nếu chạm giới hạn này hoặc gặp thư mục không đọc được thì dừng và yêu cầu đặt thư mục trong Cài đặt). Chỉ dùng ARXML có header ghi đúng Model version đó, bản generate mới nhất nếu có nhiều bản, cùng ARXML interface/data type dùng chung được generate bên cạnh. Bản export kiến trúc đầy đủ (thư mục chứa ARXML riêng của các model hoặc `*_composition.arxml`) không bao giờ được dùng.
-- Khi không chứng minh được bản khớp, đề xuất sẽ nói rõ lý do, ví dụ `Generated ARXML for model X is 1.76, the code is 1.77: regenerate the ARXML.`; khi đó không có bản sửa.
-
-Chỉ cần chạy Code Check: input được tìm trong lúc chạy và không hiển thị trong viewer. Tool
-kiểm tra toàn bộ bản sửa rồi chạy lại checker trên bản sao tạm với cùng policy
-và phạm vi. **Xem trước bản sửa** hiển thị bản sửa ngay dưới finding, đánh dấu sao
-các bổ sung liên quan, khi finding đã hết trên bản sao mà không phát sinh lỗi mới.
-Review toàn bộ bổ sung rồi bấm **Cập nhật Master** tại đó; XSD tùy chọn trong
-**Cài đặt → Code Check → Sửa ARXML** được dùng để validate khi ghi. Sau Cập nhật hoặc Hoàn tác, ứng dụng tự kiểm tra lại CURRENT, và
-**Hoàn tác lần cập nhật gần nhất** vẫn nằm dưới kết quả kể cả khi finding đã hết.
-Khi một bản sửa đang ghi hoặc cần khôi phục, nơi còn lại (tại chỗ hoặc Xử lý ARXML)
-không được ghi.
-Với input ZIP, giải nén ra thư mục làm việc rồi chạy lại Code Check trước khi
-tạo bản sửa.
-
-Handler hỗ trợ tài liệu AUTOSAR R4 khai báo `AUTOSAR_00047.xsd`. Để validate
-theo XSD lúc Apply, đặt schema cục bộ (các file import để cạnh) trong Cài đặt. Nếu không chọn XSD,
-tool vẫn kiểm tra cấu trúc và reference. Xung đột, dependency không được hỗ trợ
-và input đã thay đổi sẽ chặn ghi. Các định nghĩa hiện có được giữ nguyên. C/S,
-NV-Data, PR-Port và tạo component hoặc runnable nằm ngoài phạm vi import.
-
-**Hoàn tác lần cập nhật gần nhất** khôi phục bytes, quyền file và thời gian sửa
-trong phiên desktop nếu file chưa bị chỉnh từ bên ngoài. Nếu rollback chưa hoàn
-tất, giữ phiên mở và thử lại Hoàn tác sau khi xử lý lỗi truy cập file. Đóng
-process sẽ mất dữ liệu Undo. Tool thay thế nguyên tử từng file. Hãy dùng Master
-đã sao lưu riêng nếu cần phục hồi sau khi process hoặc máy bị dừng.
+- Mỗi lần chạy Code Check sẽ quyết định Auto Fix có dùng được không. Tool tự tìm ARXML đã generate:
+  - **Model và version:** model và **Model version** lấy từ header file C của lời gọi lỗi.
+  - **Nơi tìm:** tool tìm `<Model>_autosar_rtw/<Model>_component.arxml` trong thư mục codegen đặt ở **Cài đặt → Code Check → Sửa ARXML**. Khi để trống thì tự dò quanh CURRENT: CURRENT và tối đa ba thư mục cha, sâu ba cấp, tối đa 3000 thư mục. Nếu chạm giới hạn này hoặc gặp thư mục không đọc được thì dừng và yêu cầu đặt thư mục trong Cài đặt.
+  - **ARXML được dùng:** chỉ ARXML có header ghi đúng Model version đó (bản generate mới nhất nếu có nhiều bản), cùng ARXML interface và data type dùng chung được generate bên cạnh. Bản export kiến trúc đầy đủ không bao giờ được dùng.
+  - **Nơi ghi:** vào thư mục trong CURRENT có ARXML định nghĩa các runnable bị lỗi.
+- All-or-nothing: chỉ cần một lỗi codegen mức FAIL không sửa được thì không ghi gì; nút bị khóa, tooltip và dòng dưới danh sách finding nói rõ lý do. Ví dụ: access mode lệch, `Generated ARXML for model X is 1.76, the code is 1.77: regenerate the ARXML.`, xung đột với định nghĩa có sẵn, hoặc XSD lỗi.
+- Vi phạm rule không chặn và không bị sửa. Finding WARN cũng không chặn.
+- Auto Fix ghi toàn bộ phần bổ sung đã kiểm chứng, kể cả phần không gắn với finding nào (đúng như khi gen lại code). Trước khi ghi, tool kiểm tra CURRENT không đổi kể từ lần check. Mỗi file được thay thế nguyên tử, ghi lỗi thì rollback.
+- ZIP hoặc Git revision là bản sao tạm: Auto Fix bị khóa. Hãy mở thư mục thay vì ZIP.
+- XSD tùy chọn trong **Cài đặt → Code Check → Sửa ARXML** dùng để validate kết quả. Kiểm tra cấu trúc và reference luôn chạy.
+- Phạm vi bổ sung: datatype S/R và dependency, datatype mapping, interface, R/P port, assembly/delegation connector, data element, ComSpec và runnable access. C/S, NV-Data, PR-Port và tạo component hoặc runnable nằm ngoài phạm vi.
+- **Hoàn tác** khôi phục bytes và thời gian sửa đã bị thay, nếu file chưa đổi từ bên ngoài. Hoàn tác chỉ có hiệu lực trong phiên. Nếu rollback chưa xong, cửa sổ giữ ở Code Check cho tới khi **Hoàn tác** khôi phục file. Hãy giữ CURRENT trong version control để phục hồi qua các phiên.
 
 ### Auto Fix trong terminal
 
@@ -235,10 +210,7 @@ compare-tool --check-current Current --auto-fix
 - Input ZIP bị từ chối (exit `2`). Terminal không có Undo: hãy giữ CURRENT trong version control.
 - Thư mục codegen và XSD lấy từ section `repair` của `--config`. Để quyết định Auto Fix, tool chép ARXML đã generate và kiểm tra trên bản sao tạm của CURRENT, nên `--check-current` chạy lâu hơn khi có lỗi codegen.
 
-**Lưu báo cáo** hoặc `--report` ghi `patch_report.txt` và `patch_report.json`
-vào thư mục mới hoặc rỗng, tách biệt với input. Handler trả `0` nếu Preview hoặc
-Apply thành công và `2` khi bị chặn, lỗi validation/ghi/export hoặc Apply khi
-không có mục bổ sung. EXE Windows đã kèm dependency. Khi cài từ source dùng
+Auto Fix cần `lxml`. EXE Windows đã kèm sẵn. Khi cài từ source dùng
 `pip install "codegen-compare-tool[arxml]"`. Với zipapp, cài `lxml>=5.3,<7` vào
 môi trường Python chạy zipapp.
 

@@ -25,27 +25,27 @@ Path tương đối với `compare_tool/`.
 | `theme.py`, `resources.py` | Color role dùng chung và packaged asset tùy chọn |
 | `qtviewer/` | Qt UI, worker, model và rendering; package duy nhất phụ thuộc Qt. |
 
-## Xử lý ARXML
+## Engine patch ARXML và Auto Fix
 
-Engine tùy chọn dùng lxml trong `compare_tool/arxml_handler/` được chuyển từ
-arxml_handler tại `4e27ad9`. Engine dùng định danh AUTOSAR đầy đủ và XML có
-namespace. Engine không có CLI riêng: CLI chỉ dùng nó qua Auto Fix (bên dưới).
-Qt dùng chung bước lập kế hoạch, validation, khóa Master, rollback, Undo trong
-phiên và export report. Trong Qt, `qtviewer/repair_panel.py`
-(`RepairPanel`) là engine xem trước/áp dụng/hoàn tác/report duy nhất với hai nơi dùng:
-bản sửa tại chỗ dưới finding Code Check (kế hoạch từ `assess_fix`, kiểm chứng lại
-trước khi ghi) và `qtviewer/arxml_handler.py`, trang Master/Source/XSD thủ công hiển
-thị trong cửa sổ `qtviewer/tool_window.py` mở từ Công cụ. `MainWindow._may_write_arxml`
-chỉ cho một nơi ghi khi nơi còn lại rảnh và không giữ trạng thái cần khôi phục; đóng
-ứng dụng khi còn khôi phục dang dở sẽ mở đúng nơi phải hoàn tác.
+Engine tùy chọn dùng lxml trong `compare_tool/arxml_handler/` (chuyển từ
+arxml_handler tại `4e27ad9`) dùng định danh AUTOSAR đầy đủ và XML có namespace:
+lập kế hoạch, validation trước khi ghi, khóa Master, rollback và Undo trong phiên.
+Engine không có giao diện riêng; CLI và GUI chỉ dùng nó qua Auto Fix (bên dưới).
+Trong Qt, `CodeCheckPage` là nơi ghi duy nhất: `plan_auto_fix` chạy trên `TaskWorker`
+sau mỗi lần check, **Auto Fix (N)** chạy `apply_auto_fix` và **Hoàn tác** chạy
+`undo_auto_fix` trên worker, sau đó tự check lại. `MainWindow._may_write_arxml` chỉ
+cho ghi khi không có compare scan, Git checkout hay check nào đang chạy; khi đang
+ghi, Compare và các dock của nó bị khóa và việc đóng cửa sổ phải chờ. Bản ghi ở
+trạng thái `recovery_required` giữ cửa sổ mở ở Code Check cho tới khi Hoàn tác
+khôi phục; lần ghi đã hoàn tất thì không cần hỏi.
 
 `fix_suggestions.py` đưa ra hướng xử lý mà không cần lxml. Khi có lxml và input
 sửa rõ ràng, tool tạo bản sao tạm gồm các file checker cần và kết quả patch đã
 validate. Checker chạy lại với cùng policy và phạm vi để chứng minh lỗi mục
 tiêu biến mất mà không tạo lỗi mới. Access phải khớp runnable, reference đầy đủ,
-access mode và operation liên quan. Handler xác minh lại trước khi Apply.
-Code Check tự chạy lại sau Apply hoặc Undo từ luồng sửa. Các kết quả khác liên
-quan đến Master phải được quét lại.
+access mode và operation liên quan. Auto Fix xác minh lại trước khi ghi.
+Code Check tự chạy lại sau Auto Fix hoặc Hoàn tác; kết quả Compare trùng thư mục
+đã ghi bị đánh dấu stale.
 
 Auto Fix là entry point duy nhất để ghi bản sửa từ CLI (và GUI từ Phase 4):
 `plan_auto_fix(root, check, ...) -> AutoFix` nhắm mọi finding FAIL có
@@ -111,7 +111,7 @@ User rule trong `userrules.py` có guard: pattern khớp chuỗi rỗng bị b�
 
 CURRENT policy cũng check package interface NVM/DEM đã cấu hình qua server-call-point của runnable và required-port reference, cùng lời gọi function trực tiếp bị cấm trong thân C. Cả chín rule finding dùng chung severity trong `rules` của YAML/JSON. Lỗi scan và input luôn chặn. Package policy kiểm tra vị trí package của interface. `CurrentTreeCheck` cung cấp riêng cho CLI và Code Check các mục giới hạn coverage, mục bị loại theo regex, finding bị skip, ngoại lệ theo phạm vi và mục chưa kiểm tra. Verdict và exit code dựa trên finding và quy tắc coverage hiện hành; status gồm `PASS`, `FAIL`, `INCOMPLETE`, `NOT CHECKED`, và các mục coverage không tự tạo status riêng. `consistency.RULE_CATEGORY` là nguồn duy nhất của checker rule: mỗi rule là `codegen` (C/ARXML không khớp) hoặc `rule` (policy đã cấu hình), `_CHECKER_RULES` suy ra từ đó, và `_classify` gắn `category` cho mọi finding (`input` cho finding scan/input) để terminal, JSON và SARIF dùng chung.
 
-`qtviewer/codecheck.py` sở hữu input Code Check, filter kết quả, tra cứu evidence/source và policy coverage. `CodeCheckWorker` trong `qtviewer/worker.py` đọc cùng config và gọi `current_tree_check` trên background thread. ZIP được giữ để tra cứu source và dọn sau khi worker kết thúc. Compare và Code Check giữ state riêng; đổi view không rescan hay thay đổi kết quả. `MainWindow` có một workspace: `QStackedWidget` (trang Compare: banner và `DiffPane`; trang Code Check: verdict, findings, coverage) chuyển bằng `view_tabs` và menu **Xem**, cùng năm `QDockWidget` (`files_dock`, `changes_dock`; `setup_dock`, `evidence_dock`, `fix_dock` từ `CodeCheckPage.panels()`). Mỗi view lưu `saveState(LAYOUT_VERSION)` riêng, khôi phục khi chuyển và giữ trong `layouts` của `window-state.json`; khi đang ghi ARXML, trang Compare, các dock của nó và các phần Code Check (`set_parts_enabled`) bị khóa. Đóng cửa sổ chờ worker hoàn tất trước khi dọn source. Tra cứu source dùng chung `DiffEditor`, `CodeHighlighter` và syntax/theme role với Compare; tô màu toàn file giữ lexical state qua nhiều dòng, gutter đánh dấu dòng finding.
+`qtviewer/codecheck.py` sở hữu input Code Check, filter kết quả, tra cứu evidence/source và policy coverage. `CodeCheckWorker` trong `qtviewer/worker.py` đọc cùng config và gọi `current_tree_check` trên background thread. ZIP được giữ để tra cứu source và dọn sau khi worker kết thúc. Compare và Code Check giữ state riêng; đổi view không rescan hay thay đổi kết quả. `MainWindow` có một workspace: `QStackedWidget` (trang Compare: banner và `DiffPane`; trang Code Check: verdict, findings, coverage) chuyển bằng `view_tabs` và menu **Xem**, cùng bốn `QDockWidget` (`files_dock`, `changes_dock`; `setup_dock`, `evidence_dock` từ `CodeCheckPage.panels()`). Mỗi view lưu `saveState(LAYOUT_VERSION)` riêng, khôi phục khi chuyển và giữ trong `layouts` của `window-state.json`; khi Auto Fix đang ghi, trang Compare và các dock của nó bị khóa. Đóng cửa sổ chờ worker hoàn tất trước khi dọn source. Tra cứu source dùng chung `DiffEditor`, `CodeHighlighter` và syntax/theme role với Compare; tô màu toàn file giữ lexical state qua nhiều dòng, gutter đánh dấu dòng finding.
 
 `--check-current` bỏ qua diff/HTML và check một source. `CurrentTreeCheck` sở hữu consistency status/exit code; `main._exit_code` kết hợp với comparison result:
 
