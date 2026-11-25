@@ -13,7 +13,7 @@
 #   dist\compare_tool.pyz   optional tiny zipapp for machines that
 #                           already have Python 3.8+. Compare and Code Check
 #                           are stdlib-only. Install PySide6 for the viewer
-#                           and lxml for ARXML Handler.
+#                           and lxml for Auto Fix.
 #
 # Usage:
 #   .\build.ps1             # exe only (build installs PyInstaller, PySide6 and lxml)

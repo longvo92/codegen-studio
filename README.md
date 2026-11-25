@@ -2,7 +2,7 @@
 
 # CodeGen Studio
 
-**Compare generated code, check AUTOSAR consistency, and patch ARXML.**
+**Check AUTOSAR generated code, fix ARXML with one button, and compare generations.**
 
 [![CI](https://github.com/longvo92/codegen-compare-tool/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/longvo92/codegen-compare-tool/actions/workflows/test.yml)
 [![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
@@ -17,8 +17,8 @@ Compare AUTOSAR MATLAB/Simulink codegen folders or ZIPs and review C/C++, ARXML,
 ## Quick start
 
 1. Download `compare-tool.exe` from [Releases](https://github.com/longvo92/codegen-compare-tool/releases/latest) and open it. No Python installation is needed.
-2. Select BASELINE and CURRENT, then run the comparison.
-3. Review changes in the viewer or export an offline HTML report.
+2. Open a folder or ZIP (**File → Open folder…**, or drop it): Code Check runs at once and lists each codegen error or rule violation with its location. **Auto Fix** repairs the codegen errors when it can.
+3. To compare two generations, open BASELINE and CURRENT (**File → Open folders…**); review the diff in the viewer or export an offline HTML report.
 
 For CLI use, download `compare_tool.pyz` and run it with Python 3.8+, or use the source commands below. Replace `python -m compare_tool` with `compare-tool.exe` or `python compare_tool.pyz` for downloaded builds.
 
@@ -55,7 +55,7 @@ python -m compare_tool --check-current current
 | Folder or ZIP comparison | Compare C/C++, ARXML, RTE and A2L baselines |
 | Noise filtering | Filter proven generator noise while retaining unexplained changes |
 | Desktop viewer | Review changes side by side |
-| Code Check workspace | Check one CURRENT folder/ZIP with findings, source context and policy coverage |
+| Code Check (default view) | Check one CURRENT folder/ZIP: codegen errors and rule violations with type, problem, `file:line` and source |
 | Auto Fix | Add the validated S/R declarations from generated ARXML to CURRENT when C and ARXML disagree, all or nothing; `--check-current --auto-fix` in the terminal. |
 | HTML report | Share results offline or as a CI artifact |
 | `--no-report` | Review summaries and diagnostics in the terminal |
@@ -70,7 +70,7 @@ CURRENT consistency findings appear in Code Check and the terminal. With `--chec
 - **Modified**, **Added** and **Deleted** need review. **Comment** and **Unimportant** contain only comments or proven noise. **Not compared** indicates an error.
 - Overview groups changes by model/SWC, including ports, runnables, events, RTE access and A2L objects.
 - Old/new regeneration warnings are advisory; unchanged output does not prove regeneration history.
-- `--check-current` exits `1` for failed rules and `2` for missing input or scan errors. Unchecked items appear in coverage. See the [User Guide](docs/usage.md#consistency-check) for scope and exceptions.
+- `--check-current` exits `1` for failed rules and `2` for missing input or scan errors. Unchecked items are listed as UNCHECKED. See the [User Guide](docs/usage.md#consistency-check) for scope and exceptions.
 - Comparisons exit `0` when clean, `1` for real changes or enabled consistency failures, and `2` for errors/incomplete scans.
 
 ## Documentation
