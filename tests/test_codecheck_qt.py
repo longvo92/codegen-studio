@@ -564,6 +564,40 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
                     and self.page.check is not None and not self.page.is_running())
         self.assertTrue(self.win._raw_results)
 
+    def test_open_folders_waits_for_a_running_compare(self):
+        self.win.worker = mock.Mock(isRunning=lambda: True)
+        try:
+            with mock.patch('compare_tool.qtviewer.app.pick_folders') as pick:
+                self.win._pick_folders()
+            pick.assert_not_called()
+        finally:
+            self.win.worker = None
+
+    def test_recent_single_folder_opens_and_checks_it(self):
+        self.win.views.setCurrentIndex(1)
+        self.win._open_recent({'kind': 'folder', 'path': str(self.root)})
+        self.assertIs(self.win.views.currentWidget(), self.page)
+        self.settle(lambda: self.page.check is not None and not self.page.is_running())
+        self.assertEqual(Path(self.page.context.source), self.root.resolve())
+        self.assertEqual(self.page.status.text(), 'PASS')
+
+    def test_a_source_opened_during_a_write_is_checked_after_it(self):
+        from types import SimpleNamespace
+        self.page.set_source(str(self.root))
+        self.settle(lambda: self.page.check is not None and not self.page.is_running())
+        other = self.root.parent / 'during-write'
+        other.mkdir()
+        self.page._write_action = 'undo'
+        self.page._write_context = (self.page.context, None, self.page.check)
+        self.page.write_worker = SimpleNamespace(
+            error=None, deleteLater=lambda: None,
+            result=SimpleNamespace(master_folder=self.root, changed_files=()))
+        self.page.set_source(str(other))     # queued: a write is running
+        self.assertFalse(self.page.is_running())
+        self.page._write_finished()
+        self.settle(lambda: self.page.check is not None and not self.page.is_running())
+        self.assertEqual(Path(self.page.context.source), other.resolve())
+
     def test_toolbar_run_reruns_what_is_open(self):
         self.assertFalse(self.win.act_run.isEnabled())
         self.page.set_source(str(self.root))

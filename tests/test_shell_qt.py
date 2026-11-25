@@ -96,6 +96,30 @@ class TestWindowState(unittest.TestCase):
         self.assertTrue(state.save())
         self.assertEqual(WindowState(path).error, '')
 
+    def test_single_folder_recent_entries_round_trip(self):
+        from compare_tool.qtviewer.shell import (entry_available, entry_label, entry_tooltip,
+                                                 folder_entry)
+        path = Path(self.tmp.name) / 'state.json'
+        folder = Path(self.tmp.name) / 'P'
+        folder.mkdir()
+        state = WindowState(path)
+        state.add_recent(folder_entry(folder))
+        state.add_recent(folder_entry(folder))          # one entry per folder
+        self.assertTrue(state.save())
+        loaded = WindowState(path)
+        self.assertEqual(loaded.recent, [{'kind': 'folder', 'path': str(folder)}])
+        entry = loaded.recent[0]
+        self.assertEqual(entry_label(entry, lambda t, *a: t), 'P')
+        self.assertEqual(entry_tooltip(entry), str(folder))
+        self.assertTrue(entry_available(entry))
+        folder.rmdir()
+        self.assertFalse(entry_available(entry))
+        # an unknown or broken entry is dropped on load, never crashes it
+        path.write_text(json.dumps({'version': 1, 'recent': [
+            {'kind': 'folder'}, {'kind': 'mystery', 'path': 'x'},
+            {'kind': 'folder', 'path': str(folder)}]}), encoding='utf-8')
+        self.assertEqual(WindowState(path).recent, [{'kind': 'folder', 'path': str(folder)}])
+
     def test_tool_geometry_round_trips_and_bad_tools_reset_the_state(self):
         path = self.dir / STATE_FILE
         state = WindowState(path)
@@ -246,6 +270,11 @@ class TestShellWindow(unittest.TestCase):
         old, new = str(DEMO / 'old'), str(DEMO / 'new')
         first = self.window(old, new)
         _settle(self.app, first)
+        # opening a pair checks its CURRENT too; close once that is done
+        deadline = time.monotonic() + 30
+        while (first.code_check.is_running() or first.code_check.fix_worker is not None)                 and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.01)
         self.assertEqual(first.window_state.recent, [folders_entry(old, new)])
         first.close()
         state = json.loads((self.path.parent / STATE_FILE).read_text(encoding='utf-8'))

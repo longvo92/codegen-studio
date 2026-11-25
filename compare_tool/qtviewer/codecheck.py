@@ -323,9 +323,13 @@ class CodeCheckPage(QWidget):
         if self._queued:
             # the source (or scope) changed while this ran: check that now
             self._queued = False
-            self.activity_changed.emit()
             self.start_check()
-            return
+            if self.is_running():
+                self.activity_changed.emit()
+                return
+            # it could not start (closing): keep it for resume_recheck, and
+            # mark what is shown as stale below
+            self._queued = True
         if self.check is not None and self.context != self.input_context():
             self.invalidate_check()
         self.activity_changed.emit()
@@ -659,6 +663,10 @@ class CodeCheckPage(QWidget):
         if context is not None and not self.may_check():
             # closing: the recheck waits, and runs if the close is refused
             self._pending_recheck = (context, config, check)
+        elif self._queued:
+            # another source was opened during the write: check that one
+            self._queued = False
+            self.start_check()
         elif context is not None:
             if context.source != self.input_context().source:
                 # an Undo of a folder no longer shown: show that folder again,
@@ -672,7 +680,12 @@ class CodeCheckPage(QWidget):
     def resume_recheck(self):
         """The window stayed open after all: run the recheck a write skipped."""
         pending, self._pending_recheck = self._pending_recheck, None
-        if pending is not None and not self.is_running():
+        if self.is_running():
+            return
+        if self._queued:
+            self._queued = False
+            self.start_check()
+        elif pending is not None:
             context, config, check = pending
             self.start_check(context, baseline=check, config=config)
 

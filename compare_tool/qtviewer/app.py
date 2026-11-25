@@ -318,12 +318,11 @@ class MainWindow(AppShell):
             # one folder on the command line: check it, nothing to compare yet
             self._open_single(self.old)
         else:
-            # no folders yet: invite a drag & drop instead of forcing a modal
-            # file dialog on the reviewer the moment the app opens. One folder
-            # on the command line counts as OLD and waits for its NEW.
-            # the chip says the tool's state, nothing else: what to do next is
-            # on the landing screen in the middle, in bigger type
-            self.diff.show_drop_hint(self.old)
+            # no source yet: invite a drag & drop instead of forcing a modal
+            # file dialog on the reviewer the moment the app opens. The chip
+            # says the tool's state, nothing else: what to do next is on the
+            # landing screen in the middle, in bigger type
+            self.diff.show_drop_hint(None)
             self._set_state('idle', 'Ready')
 
     def _switch_workspace(self, index):
@@ -497,7 +496,9 @@ class MainWindow(AppShell):
                 defaults = load_code_check_defaults(self._settings)
                 policy_saved = save_code_check_defaults(
                     self._settings, defaults._replace(config_path=policy_path))
-                self.code_check.set_policy_path(policy_path)
+                if policy_path != self.code_check.policy_path:
+                    self.code_check.set_policy_path(policy_path)
+                    self.code_check.run()   # a new policy: check again with it
                 self._apply_preferences(prefs)
                 if not (saved and policy_saved):
                     QMessageBox.warning(self, self._text('Settings'),
@@ -944,7 +945,9 @@ class MainWindow(AppShell):
     # --- folder selection ---
 
     def _pick_folders(self):
-        if self._git_worker is not None:
+        # never swap the pair under a running compare: its results would
+        # land under the new labels, and Code Check would check another CURRENT
+        if not self._may_open_recent():
             return
         # both sides in one dialog, prefilled: changing only one of them was
         # two native dialogs' worth of clicking, the second of which just
@@ -1001,6 +1004,10 @@ class MainWindow(AppShell):
         self.diff.show_drop_hint(None)
         self.counts_label.clear()
         self.act_export.setEnabled(False)
+        # a "rescan" banner belongs to the comparison that is gone
+        self.banner.setVisible(False)
+        self._banner_message = ''
+        self._show_settings_notice()
         self._set_state('idle', 'Ready')
         self._show_workspace(CHECK_VIEW)
         self.code_check.set_source(path)
