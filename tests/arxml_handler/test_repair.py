@@ -205,6 +205,8 @@ def test_qt_auto_fix_apply_undo_and_recheck(codegen_layout, tmp_path):
         # the row Auto Fix fixes carries the mark, with the four columns
         row = page.findings.topLevelItem(0)
         assert row.data(0, page._FIXABLE) is True
+        # its reason follows the decision as soon as it arrives (no rebuild)
+        assert "Auto Fix can fix this." in row.toolTip(0)
         assert [page.findings.headerItem().text(i) for i in range(4)] ==             ["Result", "Type", "Problem", "Location"]
         # no plan table, no paths: Master and Source stay out of the UI
         assert str(layout["master"]) not in page.fix_status.text()

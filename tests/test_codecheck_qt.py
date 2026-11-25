@@ -343,7 +343,12 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.set_scope(ignore='^Unused_')
         self.run_check()
         self.assertEqual(self.page.status.text(), 'PASS')
-        self.assertEqual(self.page.summary.text(), '0 FAIL  ·  0 WARN  ·  0 UNCHECKED')
+        # a policy shaped this PASS: the summary says so, its tooltip says how
+        self.assertEqual(self.page.summary.text(), '0 FAIL  ·  0 WARN  ·  0 UNCHECKED  ·  policy applied')
+        tooltip = self.page.summary.toolTip()
+        self.assertIn('Ignored access regex: (?:^Unused_)', tooltip)
+        self.assertIn('1 / 1 RTE call(s) checked', tooltip)
+        self.assertIn('BSW integration NOT CHECKED', tooltip)
         self.assertFalse(hasattr(self.page, 'tabs') or hasattr(self.page, 'coverage'))
         self.assertIn('Ignored access regex: (?:^Unused_)', [str(n) for n in self.page.check.notes])
 
@@ -419,6 +424,10 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
             self.assertEqual(code, self.page.check.exit_code)
             self.assertEqual(sum(f['reason'] == 'NVM_PACKAGE' for f in self.page.check.findings),
                              int(severity in ('fail', 'warn')))
+            # SKIPPED rows: never under "All results" unless Show ignored
+            self.page.severity.setCurrentIndex(0)
+            self.assertFalse(any(self.page.findings.topLevelItem(i).text(0) == 'SKIPPED'
+                                 for i in range(self.page.findings.topLevelItemCount())))
             self.page.severity.setCurrentText('SKIPPED')
             self.assertEqual(self.page.findings.topLevelItemCount(), int(severity == 'skip'))
             if severity == 'skip':
@@ -433,9 +442,35 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
             'file': 'Ctrl.c', 'reason': 'Reviewed separately with service declarations'}]}), encoding='utf-8')
         self.page.set_policy_path(str(config))
         self.run_check()
+        # hidden under "All results" until asked for, then listed
+        def shown():
+            return [self.page.findings.topLevelItem(i).text(0)
+                    for i in range(self.page.findings.topLevelItemCount())]
+        self.assertNotIn('EXCEPTION', shown())
+        self.assertIn('1 ignored', self.page.summary.text())
+        self.page.show_ignored.setChecked(True)
+        self.assertIn('EXCEPTION', shown())
+        self.page.show_ignored.setChecked(False)
         self.page.severity.setCurrentText('EXCEPTION')
         self.assertEqual(self.page.findings.topLevelItemCount(), 1)
         self.assertIn('Reviewed separately', self.page.selected_reason())
+        item = self.page.findings.currentItem()
+        self.assertEqual([item.text(0), item.text(3)], ['EXCEPTION', 'Ctrl.c:1'])
+        self.assertTrue(item.text(2).startswith('UNSUPPORTED_RTE_API'))
+
+    def test_unchecked_rows_show_without_show_ignored_and_arxml_rows_show_the_file(self):
+        # an ARXML access the C never calls: an ORPHAN_ACCESS warning located
+        # on the ARXML file, which has no line
+        self.code.write_text('void Ctrl_Step(void) { }', encoding='utf-8')
+        self.run_check()
+        rows = {self.page.findings.topLevelItem(i).text(0): self.page.findings.topLevelItem(i)
+                for i in range(self.page.findings.topLevelItemCount())}
+        self.assertFalse(self.page.show_ignored.isChecked())
+        for severity, item in rows.items():
+            self.assertNotIn(severity, ('IGNORED', 'EXCEPTION', 'SKIPPED'))
+            self.assertFalse(item.text(2).endswith('—'))
+        arxml_rows = [item for item in rows.values() if item.text(3) == 'Ctrl.arxml']
+        self.assertTrue(arxml_rows, [(i.text(0), i.text(2), i.text(3)) for i in rows.values()])
 
     def test_missing_input_and_parse_errors_never_pass(self):
         for path in (self.root / 'Ctrl.arxml',):

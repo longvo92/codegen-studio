@@ -18,7 +18,7 @@ from ..fix_suggestions import (AutoFixError, apply_auto_fix, auto_fix_suggestion
                                finding_key,
                                plan_auto_fix, undo_auto_fix)
 from ..zipsource import is_zip
-from ..consistency import (CATEGORY_LABEL, finding_detail, finding_location,
+from ..consistency import (CATEGORY_LABEL, CHECKER_SCOPE, finding_detail, finding_location,
                            ignored_explanation)
 from ..scanner import read_text
 from ..syntax import language_for
@@ -308,6 +308,7 @@ class CodeCheckPage(QWidget):
         self.search.setEnabled(False)
         self._set_count('Checking…')
         self._set_summary('Checking CURRENT C and ARXML…')
+        self._set_coverage_tooltip(None)
         self._set_status('RUNNING', 'state-busy')
         self._queued = False
         self.progress.show()
@@ -351,8 +352,14 @@ class CodeCheckPage(QWidget):
                          sum(f['severity'] == 'fail' for f in check.findings),
                          sum(f['severity'] == 'warn' for f in check.findings),
                          len(check.skipped_accesses))
-        # what "Show ignored" would add, so a quiet PASS never hides it
-        self._set_summary(Message('{}  ·  {} ignored', counts, quiet) if quiet else counts)
+        # what "Show ignored" would add, and whether a policy shaped the
+        # result, so a quiet or policy-only PASS never looks fully checked
+        if quiet:
+            counts = Message('{}  ·  {} ignored', counts, quiet)
+        if check.notes:
+            counts = Message('{}  ·  policy applied', counts)
+        self._set_summary(counts)
+        self._set_coverage_tooltip(check)
         if (self._recheck_baseline is not None and self._recheck_baseline.exit_code != 2
                 and check.exit_code != 2):
             previous, actual = fail_counts(self._recheck_baseline), fail_counts(check)
@@ -366,6 +373,26 @@ class CodeCheckPage(QWidget):
     def _set_summary(self, message):
         self._summary_text = message
         self.summary.setText(self._text(message))
+
+    def _set_coverage_tooltip(self, check):
+        """Coverage and the applied policy, on the summary's tooltip: the
+        Coverage & policy tab is gone, its facts are not."""
+        tr = self._text
+        if check is None:
+            self.summary.setToolTip('')
+            return
+        lines = [tr('{} / {} RTE call(s) checked', check.checked_calls, check.rte_calls_detected)]
+        if check.ignored_coverage_summary:
+            lines.append(tr(check.ignored_coverage_summary))
+        if check.skipped_rules:
+            lines.append(tr('{} finding(s) skipped by rule configuration.', check.skipped_rules))
+        if check.ignored_accesses:
+            lines.append(tr('{} RTE access(es) ignored by the configured port regex.',
+                            check.ignored_accesses))
+        if check.notes:
+            lines += [''] + [tr(note) for note in check.notes]
+        lines += ['', tr(CHECKER_SCOPE)]
+        self.summary.setToolTip('\n'.join(lines))
 
     def _set_count(self, message):
         self._count_text = message
@@ -390,6 +417,7 @@ class CodeCheckPage(QWidget):
         if self._result_path:
             self.result_source.setText(tr('Results for: {}', self._result_path))
         self._refresh_fix()
+        self._set_coverage_tooltip(self.check)
         if self.check is not None:
             self._filter_rows()   # columns and tooltips carry translated text
         if not self.source_location.toolTip():
@@ -401,8 +429,10 @@ class CodeCheckPage(QWidget):
         tr = self._text
         file, line = finding_location(finding)
         category = finding.get('category')
+        detail = finding_detail(finding) or ' / '.join(
+            str(finding[key]) for key in ('runnable', 'port', 'data_element') if finding.get(key))
         return [severity, tr(CATEGORY_LABEL[category]) if category else '',
-                '{}  —  {}'.format(finding['reason'], finding_detail(finding)),
+                '{}  —  {}'.format(finding['reason'], detail) if detail else finding['reason'],
                 '{}:{}'.format(file, line) if line is not None else (file or '')]
 
     def _filter_rows(self):
@@ -457,6 +487,10 @@ class CodeCheckPage(QWidget):
             item = self.findings.topLevelItem(i)
             severity, finding = self._rows[item.data(0, Qt.UserRole)]
             self._mark(item, severity == 'FAIL' and finding_key(finding) in fixes)
+            # the reason names what Auto Fix will do: it follows the decision too
+            reason = '\n'.join(self._detail_lines(severity, finding))
+            for col in range(item.columnCount()):
+                item.setToolTip(col, reason)
 
     def selected_reason(self):
         """The reason of the selected row: its tooltip."""

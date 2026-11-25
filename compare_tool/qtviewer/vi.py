@@ -395,6 +395,8 @@ VI = {
     'Auto Fix can fix this.': 'Auto Fix sửa được lỗi này.',
     'Auto Fix': 'Auto Fix',
     'Undo': 'Hoàn tác',
+    '{}  ·  policy applied': '{}  ·  có áp dụng policy',
+    '{} / {} RTE call(s) checked': '{} / {} lời gọi RTE đã kiểm tra',
     'Show ignored': 'Hiện mục bỏ qua',
     'Also list IGNORED, EXCEPTION and SKIPPED rows: coverage limits, scoped exceptions and skipped rules.':
         'Liệt kê cả các dòng IGNORED, EXCEPTION và SKIPPED: giới hạn coverage, ngoại lệ theo phạm vi và rule bị skip.',

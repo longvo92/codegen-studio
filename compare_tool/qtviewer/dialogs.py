@@ -72,7 +72,7 @@ Check one CURRENT snapshot against its AUTOSAR declarations, without a baseline.
 | PASS | No FAIL finding; ignored items, exceptions and skipped rules are listed, not a separate result |
 | NOT CHECKED | Coverage was skipped and no RTE calls were checked |
 | FAIL | At least one FAIL finding: a **codegen error** (C and ARXML disagree; Auto Fix or regenerate) or a **rule violation** (your policy; fix the model or the policy) |
-| INCOMPLETE | Missing input, a scan error or unchecked items; review coverage |
+| INCOMPLETE | Missing input, a scan error or UNCHECKED rows; the summary tooltip shows coverage |
 
 The checker covers generated `.c` Sender/Receiver RTE calls against ARXML,
 configured NVM/DEM interface packages, and forbidden function calls. Set package
@@ -162,7 +162,7 @@ artifact liên quan nên kiểm tra) nằm trong HTML report và output terminal
 | PASS | Không có finding FAIL; mục ignored, exception và rule bị skip được liệt kê, không thành kết quả riêng |
 | NOT CHECKED | Có phần bị bỏ qua và chưa kiểm tra RTE call nào |
 | FAIL | Có ít nhất một finding FAIL: **lỗi codegen** (C và ARXML không khớp; Auto Fix hoặc gen lại code) hoặc **vi phạm rule** (policy của bạn; sửa model hoặc policy) |
-| INCOMPLETE | Thiếu input, có lỗi quét hoặc mục chưa kiểm tra. Xem coverage |
+| INCOMPLETE | Thiếu input, có lỗi quét hoặc dòng UNCHECKED; tooltip của dòng tóm tắt ghi coverage |
 
 Code Check đối chiếu RTE call Sender/Receiver trong file `.c` được sinh với
 ARXML, kiểm tra Interface Package NVM/DEM đã cấu hình và lời gọi hàm bị cấm.
