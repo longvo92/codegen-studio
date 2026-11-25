@@ -128,7 +128,7 @@ class TestCodeCheckWorkspace(unittest.TestCase):
         self.run_check()
         self.assertEqual([row['reason'] for row in self.page.check.findings], ['FORBIDDEN_FUNCTION'])
         self.assertEqual(self.page.check.c_files_scanned, 1)
-        self.assertIn('Ignored access regex: (?:^Unused_)', self.page.coverage.toPlainText())
+        self.assertIn('Ignored access regex: (?:^Unused_)', [str(n) for n in self.page.check.notes])
 
     def test_language_switch_during_check_and_after_selection(self):
         self.code.write_text(
@@ -162,16 +162,18 @@ class TestCodeCheckWorkspace(unittest.TestCase):
         item = self.page.findings.topLevelItem(1)
         self.assertIsNotNone(item)
         self.page.findings.setCurrentItem(item)
-        self.assertIn('RTE API này nằm ngoài phạm vi', self.page.details.toPlainText())
+        row = item.data(0, Qt.UserRole)
+        self.assertIn('RTE API này nằm ngoài phạm vi', self.page.selected_reason())
         position = self.page.source_preview.textCursor().position()
 
         self.win._apply_preferences(self.win._prefs._replace(language='en', theme='light'))
         self.assertIs(self.page.worker, worker)
-        self.assertIs(self.page.findings.currentItem(), item)
+        # the rows are rebuilt with translated text; the selection stays
+        self.assertEqual(self.page.findings.currentItem().data(0, Qt.UserRole), row)
         self.assertEqual(self.page.search.text(), 'Rte_Call_Api')
         self.assertEqual(self.page.severity.currentData(), 'IGNORED')
         self.assertEqual(self.page.source_preview.textCursor().position(), position)
-        self.assertIn('This RTE API is outside', self.page.details.toPlainText())
+        self.assertIn('This RTE API is outside', self.page.selected_reason())
 
     def test_parenthesized_forbidden_calls_match_cli(self):
         config = self.root / 'policy.json'
@@ -223,7 +225,7 @@ class TestCodeCheckWorkspace(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             code = main(['--check-current', str(self.root)])
         self.assertEqual(code, self.page.check.exit_code)
-        self.assertIn('1 / 1 RTE call(s) checked', self.page.coverage.toPlainText())
+        self.assertEqual((self.page.check.checked_calls, self.page.check.rte_calls_detected), (1, 1))
         self.assertIn('No findings', self.page.visible_count.text())
 
     def test_rte_stub_definitions_do_not_add_unchecked_rows(self):
@@ -235,7 +237,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.run_check()
         self.assertEqual(self.page.status.text(), 'PASS')
         self.assertEqual(self.page.check.rte_calls_detected, 1)
-        self.assertIn('1 / 1 RTE call(s) checked', self.page.coverage.toPlainText())
+        self.assertEqual((self.page.check.checked_calls, self.page.check.rte_calls_detected), (1, 1))
         self.assertIn('No findings', self.page.visible_count.text())
 
     def test_failed_finding_filter_source_and_stale_inputs(self):
@@ -244,10 +246,10 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertEqual(self.page.status.text(), 'FAIL')
         self.page.search.setText('ACCESS_MODE_MISMATCH')
         self.assertEqual(self.page.findings.topLevelItemCount(), 1)
-        self.assertIn('Rte_Write_Speed_Value', self.page.details.toPlainText())
+        self.assertIn('Rte_Write_Speed_Value', self.page.selected_reason())
         # the same type wording as the terminal, never the raw category key
-        self.assertIn('Type: codegen error', self.page.details.toPlainText())
-        self.assertNotIn('Category:', self.page.details.toPlainText())
+        self.assertIn('Type: codegen error', self.page.selected_reason())
+        self.assertNotIn('Category:', self.page.selected_reason())
         self.assertEqual(self.page.source_preview._cur_rows, {0})
         self.assertEqual(self.page.source_preview._nos, ['1'])
         self.assertEqual(self.page.source_location.text(), 'Ctrl.c:1')
@@ -258,7 +260,6 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertEqual(self.page.status.text(), 'FAIL')
         self.set_scope(ignore='^Bsw_')
         self.assertIn('STALE', self.page.status.text())
-        self.assertIn('Config: Built-in defaults', self.page.coverage.toPlainText())
         self.assertIn(str(self.root.resolve()), self.page.result_source.text())
 
     def test_rerun_clears_selection_before_discarding_results(self):
@@ -267,7 +268,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.run_check()
         tree = self.page.findings
         self.assertGreater(tree.topLevelItemCount(), 1)
-        self.assertIn('Rte_Read_Speed_Missing', tree.currentItem().text(5))
+        self.assertIn('Rte_Read_Speed_Missing', tree.currentItem().text(2))
 
         self.code.write_text('void Ctrl_Step(void) { Rte_Read_Speed_Value(); }',
                              encoding='utf-8')
@@ -289,7 +290,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertIsNone(tree.currentItem())
         self.assertFalse(self.page.auto_fix_button.isEnabled())
         self.assertFalse(self.page.undo_button.isEnabled())
-        self.assertEqual(self.page.details.toPlainText(), '')
+        self.assertEqual(self.page.selected_reason(), '')
         self.assertEqual(self.page.source_preview.toPlainText(), '')
         self.assertEqual(self.page.search.text(), '')
 
@@ -311,20 +312,22 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
                 self.run_check()
                 self.assertEqual(self.page.status.text(), status)
                 self.assertEqual(self.page.check.exit_code, 0)
-                self.assertIn('0 scoped exceptions', self.page.summary.text())
-                self.assertIn('2 IGNORED', self.page.summary.text())
+                # IGNORED rows are counted, and hidden until asked for
+                self.assertIn('2 ignored', self.page.summary.text())
                 self.assertEqual(self.page.severity.currentText(), 'All results')
+                self.assertEqual(self.page.findings.topLevelItemCount(), 0)
+                self.page.show_ignored.setChecked(True)
                 self.assertEqual(self.page.findings.topLevelItemCount(), 2)
+                self.page.show_ignored.setChecked(False)
                 self.page.severity.setCurrentText('IGNORED')
                 self.page.search.setText('Rte_Send_Event_Value')
                 self.assertEqual(self.page.findings.topLevelItemCount(), 1)
-                self.assertIn('outside the supported ARXML checks', self.page.details.toPlainText())
+                self.assertIn('outside the supported ARXML checks', self.page.selected_reason())
                 self.assertEqual(self.page.source_location.text(), 'Ctrl.c:3')
                 self.assertEqual(self.page.source_preview._cur_rows, {2})
                 coverage = 'IGNORED coverage: 2 item(s) (UNSUPPORTED_RTE_API: 2).'
                 ratio = '1 / 3 RTE call(s) checked' if read else '0 / 2 RTE call(s) checked'
-                self.assertIn(coverage, self.page.coverage.toPlainText())
-                self.assertIn(ratio, self.page.coverage.toPlainText())
+                self.assertEqual(str(self.page.check.ignored_coverage_summary), coverage)
 
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
@@ -336,15 +339,18 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
                 self.assertIn('[IGNORED] UNSUPPORTED_RTE_API Ctrl.c:3 Rte_Send_Event_Value', output.getvalue())
                 self.assertNotIn('[UNCHECKED]', output.getvalue())
 
-    def test_policy_only_pass_opens_coverage_and_shows_the_setting(self):
+    def test_policy_only_pass_is_a_plain_pass_with_no_tabs(self):
         self.set_scope(ignore='^Unused_')
         self.run_check()
         self.assertEqual(self.page.status.text(), 'PASS')
-        self.assertIn('0 scoped exceptions', self.page.summary.text())
-        self.assertIn('0 IGNORED', self.page.summary.text())
-        self.assertIn('Applied settings', self.page.summary.text())
-        self.assertIs(self.page.tabs.currentWidget(), self.page.coverage)
-        self.assertIn('Ignored access regex: (?:^Unused_)', self.page.coverage.toPlainText())
+        # a policy shaped this PASS: the summary says so, its tooltip says how
+        self.assertEqual(self.page.summary.text(), '0 FAIL  ·  0 WARN  ·  0 UNCHECKED  ·  policy applied')
+        tooltip = self.page.summary.toolTip()
+        self.assertIn('Ignored access regex: (?:^Unused_)', tooltip)
+        self.assertIn('1 / 1 RTE call(s) checked', tooltip)
+        self.assertIn('BSW integration NOT CHECKED', tooltip)
+        self.assertFalse(hasattr(self.page, 'tabs') or hasattr(self.page, 'coverage'))
+        self.assertIn('Ignored access regex: (?:^Unused_)', [str(n) for n in self.page.check.notes])
 
     def test_example_yaml_and_optional_rte_call_regex_in_cli_and_code_check(self):
         self.code.write_text('void Ctrl_Step(void) { Rte_Read_Speed_Value(); '
@@ -364,7 +370,6 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
                 self.assertEqual(self.page.status.text(), 'PASS')
                 self.assertEqual(
                     (self.page.check.checked_calls, self.page.check.rte_calls_detected), (1, 2))
-                self.assertIn(coverage, self.page.coverage.toPlainText())
 
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
@@ -401,12 +406,12 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertEqual(self.page.check.checked_calls, 2)
         self.page.search.setText('NVM_PACKAGE')
         self.assertEqual(self.page.source_location.text(), 'Ctrl.c:3')
-        self.assertIn('/Wrong/NvMService', self.page.details.toPlainText())
+        self.assertIn('/Wrong/NvMService', self.page.selected_reason())
         self.assertEqual(self.page.source_preview._cur_rows, {2})
         self.page.search.clear()
         self.page.severity.setCurrentText('WARN')
         self.assertEqual(self.page.findings.topLevelItemCount(), 1)
-        self.assertEqual(self.page.findings.topLevelItem(0).text(1), 'FORBIDDEN_FUNCTION')
+        self.assertTrue(self.page.findings.topLevelItem(0).text(2).startswith('FORBIDDEN_FUNCTION'))
         self.assertEqual(self.page.source_location.text(), 'Ctrl.c:4')
         for severity, expected in (('fail', 1), ('warn', 0), ('skip', 0), ('off', 0)):
             settings['rules']['nvm_package'] = severity
@@ -419,10 +424,14 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
             self.assertEqual(code, self.page.check.exit_code)
             self.assertEqual(sum(f['reason'] == 'NVM_PACKAGE' for f in self.page.check.findings),
                              int(severity in ('fail', 'warn')))
+            # SKIPPED rows: never under "All results" unless Show ignored
+            self.page.severity.setCurrentIndex(0)
+            self.assertFalse(any(self.page.findings.topLevelItem(i).text(0) == 'SKIPPED'
+                                 for i in range(self.page.findings.topLevelItemCount())))
             self.page.severity.setCurrentText('SKIPPED')
             self.assertEqual(self.page.findings.topLevelItemCount(), int(severity == 'skip'))
             if severity == 'skip':
-                self.assertIn('Rule configured as skip.', self.page.details.toPlainText())
+                self.assertIn('Rule configured as skip.', self.page.selected_reason())
                 self.assertEqual(self.page.source_location.text(), 'Ctrl.c:3')
                 self.assertIn('[SKIPPED] NVM_PACKAGE Ctrl.c:3', output.getvalue())
 
@@ -433,10 +442,35 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
             'file': 'Ctrl.c', 'reason': 'Reviewed separately with service declarations'}]}), encoding='utf-8')
         self.page.set_policy_path(str(config))
         self.run_check()
+        # hidden under "All results" until asked for, then listed
+        def shown():
+            return [self.page.findings.topLevelItem(i).text(0)
+                    for i in range(self.page.findings.topLevelItemCount())]
+        self.assertNotIn('EXCEPTION', shown())
+        self.assertIn('1 ignored', self.page.summary.text())
+        self.page.show_ignored.setChecked(True)
+        self.assertIn('EXCEPTION', shown())
+        self.page.show_ignored.setChecked(False)
         self.page.severity.setCurrentText('EXCEPTION')
         self.assertEqual(self.page.findings.topLevelItemCount(), 1)
-        self.assertIn('Reviewed separately', self.page.details.toPlainText())
-        self.assertNotIn('Reviewed separately', self.page.coverage.toPlainText())
+        self.assertIn('Reviewed separately', self.page.selected_reason())
+        item = self.page.findings.currentItem()
+        self.assertEqual([item.text(0), item.text(3)], ['EXCEPTION', 'Ctrl.c:1'])
+        self.assertTrue(item.text(2).startswith('UNSUPPORTED_RTE_API'))
+
+    def test_unchecked_rows_show_without_show_ignored_and_arxml_rows_show_the_file(self):
+        # an ARXML access the C never calls: an ORPHAN_ACCESS warning located
+        # on the ARXML file, which has no line
+        self.code.write_text('void Ctrl_Step(void) { }', encoding='utf-8')
+        self.run_check()
+        rows = {self.page.findings.topLevelItem(i).text(0): self.page.findings.topLevelItem(i)
+                for i in range(self.page.findings.topLevelItemCount())}
+        self.assertFalse(self.page.show_ignored.isChecked())
+        for severity, item in rows.items():
+            self.assertNotIn(severity, ('IGNORED', 'EXCEPTION', 'SKIPPED'))
+            self.assertFalse(item.text(2).endswith('—'))
+        arxml_rows = [item for item in rows.values() if item.text(3) == 'Ctrl.arxml']
+        self.assertTrue(arxml_rows, [(i.text(0), i.text(2), i.text(3)) for i in rows.values()])
 
     def test_missing_input_and_parse_errors_never_pass(self):
         for path in (self.root / 'Ctrl.arxml',):
@@ -444,12 +478,12 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.run_check()
         self.assertEqual(self.page.status.text(), 'INCOMPLETE')
         self.page.search.setText('CONSISTENCY_SCAN_ERROR')
-        self.assertIn('CONSISTENCY_SCAN_ERROR', self.page.details.toPlainText())
+        self.assertIn('CONSISTENCY_SCAN_ERROR', self.page.selected_reason())
         self.page.search.clear()
         self.set_scope(excludes='*.c\n*.arxml')
         self.run_check()
         self.assertEqual(self.page.check.exit_code, 2)
-        self.assertIn('no C files', self.page.details.toPlainText())
+        self.assertIn('no C files', self.page.selected_reason())
 
     def test_bad_source_config_regex_and_worker_crash_clear_previous_pass(self):
         self.run_check()
@@ -480,22 +514,23 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.set_scope(excludes='unused/*')
         self.set_scope(ignore='^Bsw_')
         self.run_check()
-        coverage = self.page.coverage.toPlainText()
-        self.assertIn('1 C file(s), 1 ARXML file(s)', coverage)
-        self.assertIn('1 / 1 RTE call(s) checked', coverage)
-        self.assertIn('Excluded file patterns: unused/*', coverage)
-        self.assertIn('^Bsw_', coverage)
-        self.assertIn('ACCESS_MODE_MISMATCH', self.page.details.toPlainText())
-        self.assertNotIn('ACCESS_MODE_MISMATCH', coverage)
-        self.assertNotIn(str(self.root.resolve()), coverage)
-        self.assertNotIn('exit code', coverage)
+        check = self.page.check
+        self.assertEqual((check.c_files_scanned, check.arxml_files_scanned), (1, 1))
+        notes = [str(n) for n in check.notes]
+        self.assertIn('Excluded file patterns: unused/*', notes)
+        self.assertTrue(any('^Bsw_' in n for n in notes))
+        self.assertIn('ACCESS_MODE_MISMATCH', self.page.selected_reason())
+        # four columns: result, type, problem, file:line -- no paths, no exit code
+        item = self.page.findings.currentItem()
+        self.assertEqual([item.text(i) for i in (0, 1, 3)], ['FAIL', 'codegen error', 'Ctrl.c:1'])
+        self.assertTrue(item.text(2).startswith('ACCESS_MODE_MISMATCH'))
         self.assertTrue(self.page.severity.isEnabled())
         self.assertTrue(self.page.search.isEnabled())
         # Editing setup must not relabel the completed run's provenance.
         self.page.set_policy_path(str(self.root / 'new-policy.yaml'))
         self.page.set_source(str(self.root / 'other'), run=False)
         self.assertIn('STALE', self.page.status.text())
-        self.assertEqual(self.page.coverage.toPlainText(), coverage)
+        self.assertIs(self.page.check, check)
         self.assertEqual(self.page.result_source.text(), 'Results for: ' + str(self.root.resolve()))
 
     def test_zip_source_survives_for_inspection_and_is_cleaned_on_rerun(self):
@@ -633,10 +668,10 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
     def test_theme_switch_keeps_selection_and_results(self):
         self.code.write_text('void Ctrl_Step(void) { Rte_Write_Speed_Value(); }', encoding='utf-8')
         self.run_check()
-        before = self.page.details.toPlainText()
+        before = self.page.selected_reason()
         for name in ('light', 'dark'):
             self.win._set_theme(name)
-            self.assertEqual(self.page.details.toPlainText(), before)
+            self.assertEqual(self.page.selected_reason(), before)
             self.assertEqual(self.page.status.text(), 'FAIL')
 
     def test_compare_actions_stay_below_the_file_tree_and_inside_compare(self):

@@ -168,10 +168,10 @@ Open folders, Git compare and Export report are in the **File** menu only. The *
 
 Code Check and Compare share one window; Code Check is the default view. The switch under the menu bar (or **View**, `Ctrl+1` / `Ctrl+2`) brings a view to the front, and **Run** (`F5`) beside it checks again:
 
-- **Code Check**: the findings with **Auto Fix** and **Undo**, and the **Evidence** panel.
+- **Code Check**: the findings with **Auto Fix** and **Undo**, and the **Source** panel showing the code at the selected finding.
 - **Compare**: the diff, with the **Files** and **Quick changes** panels. Regeneration advisories are in the HTML report and the terminal output.
 
-Every panel can be closed, moved, floated or tabbed, and **View** shows or hides any of them in either view, for example **Evidence** beside the diff. Each view remembers its own layout, also for the next launch; **View → Reset layout** restores the current view's default.
+Every panel can be closed, moved, floated or tabbed, and **View** shows or hides any of them in either view, for example **Source** beside the diff. Each view remembers its own layout, also for the next launch; **View → Reset layout** restores the current view's default.
 
 Code Check validates one CURRENT snapshot; no BASELINE is needed:
 
@@ -179,7 +179,7 @@ Code Check validates one CURRENT snapshot; no BASELINE is needed:
 2. In **Settings → Code Check policy…**, edit policy patterns, rule severities, function mappings and scoped exceptions in their fields, or choose a YAML/JSON policy file to import its contents. Under **Scope**, enter excluded globs (one per line) and an ignored-port regex. **Save** applies them and reruns the check.
 3. Filter by result type or text. Select a row to inspect its reason and source context.
 
-**Findings** lists failed rules, warnings, unchecked or ignored items, skipped findings and scoped exceptions with source evidence. **Coverage & policy** shows checked calls, scope and applied settings. Both views retain their results when switching. See [Consistency check](#consistency-check) for the shared CLI/GUI rules and coverage limits.
+The findings table has four columns: **Result**, **Type** (codegen error or rule violation), **Problem** and **Location** (`file:line`). A check mark on the result means Auto Fix fixes that row; hovering a row shows its reason. The summary above gives the result and the FAIL / WARN / UNCHECKED counts, how many rows are ignored, and `policy applied` when settings shaped the result; its tooltip lists checked calls, applied settings and the check scope. IGNORED, EXCEPTION and SKIPPED rows are hidden until **Show ignored** (choosing one of them in the result filter shows it too); UNCHECKED rows always show. Coverage totals and applied settings are in the terminal output and JSON (`--check-current`). Both views retain their results when switching. See [Consistency check](#consistency-check) for the shared CLI/GUI rules and coverage limits.
 
 ### Auto Fix
 
@@ -275,7 +275,7 @@ python -m compare_tool baseline current --no-report --check-consistency
 | Finding with severity `fail` | 1 |
 | No failed rule or input error | 0 |
 
-Results are `PASS`, `FAIL`, `INCOMPLETE` and `NOT CHECKED`. Partial coverage, an applied policy setting or a scoped exception does not change a `PASS`; the terminal and Code Check **Findings** list `IGNORED` items (coverage limits or regex matches), `SKIPPED` findings (rules set to `skip`), and `EXCEPTION` items (matched scoped exceptions with their justification). Each row includes the source location when available. Open **Coverage & policy** for totals and applied settings.
+Results are `PASS`, `FAIL`, `INCOMPLETE` and `NOT CHECKED`. Partial coverage, an applied policy setting or a scoped exception does not change a `PASS`; the terminal and Code Check **Findings** list `IGNORED` items (coverage limits or regex matches), `SKIPPED` findings (rules set to `skip`), and `EXCEPTION` items (matched scoped exceptions with their justification). Each row includes the source location when available. In the viewer they are hidden until **Show ignored**; the terminal prints totals and applied settings.
 
 Every finding has a type:
 

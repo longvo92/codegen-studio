@@ -127,7 +127,7 @@ class TestWorkspaceDocks(unittest.TestCase):
             self.assertIn(dock.toggleViewAction(), actions)
         self.assertIn(win.act_reset_layout, actions)
         self.assertEqual([d.windowTitle() for d in win.docks],
-                         ['Files', 'Quick changes', 'Evidence'])
+                         ['Files', 'Quick changes', 'Source'])
         win._choose_language('vi')
         self.assertEqual(win.files_dock.windowTitle(), 'Cây file')
 

@@ -168,9 +168,9 @@ Mở thư mục, So sánh với Git và Xuất report chỉ nằm trong menu **F
 Code Check và So sánh dùng chung một cửa sổ; Code Check là view mặc định. Thanh chuyển dưới menu (hoặc **Xem**, `Ctrl+1` / `Ctrl+2`) đưa một view lên trước, và **Chạy** (`F5`) bên cạnh để kiểm tra lại:
 
 - **So sánh**: phần diff, cùng các panel **Cây file** và **Thay đổi chính**. Regeneration advisory nằm trong HTML report và output terminal.
-- **Code Check**: danh sách finding với **Auto Fix** và **Hoàn tác**, cùng panel **Bằng chứng**.
+- **Code Check**: danh sách finding với **Auto Fix** và **Hoàn tác**, cùng panel **Source** hiện code tại finding đang chọn.
 
-Mỗi panel có thể đóng, di chuyển, tách nổi hoặc gộp tab, và menu **Xem** bật/tắt bất kỳ panel nào ở cả hai view, ví dụ đặt **Bằng chứng** cạnh diff. Mỗi view tự nhớ bố cục của mình, kể cả cho lần mở sau; **Xem → Khôi phục bố cục** đưa view hiện tại về mặc định.
+Mỗi panel có thể đóng, di chuyển, tách nổi hoặc gộp tab, và menu **Xem** bật/tắt bất kỳ panel nào ở cả hai view, ví dụ đặt **Source** cạnh diff. Mỗi view tự nhớ bố cục của mình, kể cả cho lần mở sau; **Xem → Khôi phục bố cục** đưa view hiện tại về mặc định.
 
 Code Check kiểm tra một snapshot CURRENT; không cần BASELINE:
 
@@ -178,7 +178,7 @@ Code Check kiểm tra một snapshot CURRENT; không cần BASELINE:
 2. Trong **Cài đặt → Policy Code Check…**, sửa các mẫu policy, mức độ rule, ánh xạ hàm và ngoại lệ theo phạm vi bằng các ô tương tác; hoặc chọn file YAML/JSON để nhập nội dung. Trong **Phạm vi**, nhập glob loại trừ (mỗi dòng một mẫu) và regex bỏ qua Port. Bấm **Lưu** để áp dụng và chạy lại check.
 3. Lọc theo loại kết quả hoặc nội dung. Chọn một dòng để xem lý do và vị trí nguồn.
 
-**Findings** liệt kê rule lỗi, cảnh báo, mục chưa kiểm tra hoặc bị bỏ qua, finding bị skip và ngoại lệ theo phạm vi, kèm vị trí nguồn. **Coverage & policy** hiển thị call đã check, phạm vi và setting áp dụng. Hai view giữ kết quả khi chuyển qua lại. Xem [Consistency check](#consistency-check) để biết rule và giới hạn coverage dùng chung cho CLI/GUI.
+Bảng finding có bốn cột: **Result**, **Type** (lỗi codegen hoặc vi phạm rule), **Problem** và **Location** (`file:line`). Dấu tích ở cột kết quả nghĩa là Auto Fix sửa được dòng đó; rê chuột lên dòng để xem lý do. Dòng tóm tắt phía trên ghi kết quả, số FAIL / WARN / UNCHECKED, số dòng bị bỏ qua và `có áp dụng policy` khi setting ảnh hưởng kết quả; tooltip của nó liệt kê số call đã kiểm tra, setting đã áp dụng và phạm vi kiểm tra. Các dòng IGNORED, EXCEPTION và SKIPPED bị ẩn cho tới khi bật **Hiện mục bỏ qua** (chọn một trong các loại đó ở bộ lọc cũng hiện chúng); dòng UNCHECKED luôn hiện. Tổng coverage và setting đã áp dụng có trong output terminal và JSON (`--check-current`). Hai view giữ kết quả khi chuyển qua lại. Xem [Consistency check](#consistency-check) để biết rule và giới hạn coverage dùng chung cho CLI/GUI.
 
 ### Auto Fix
 
@@ -275,7 +275,7 @@ python -m compare_tool baseline current --no-report --check-consistency
 | Finding có severity `fail` | 1 |
 | Không có rule fail hoặc lỗi input | 0 |
 
-Kết quả là `PASS`, `FAIL`, `INCOMPLETE` và `NOT CHECKED`. Coverage một phần, thiết lập policy được áp dụng hoặc ngoại lệ theo phạm vi không làm thay đổi `PASS`; CLI và tab **Findings** trong Code Check liệt kê riêng `IGNORED` (giới hạn coverage hoặc khớp regex), `SKIPPED` (rule đặt thành `skip`) và `EXCEPTION` (ngoại lệ theo phạm vi khớp cùng lý do khai báo). Mỗi dòng có vị trí nguồn nếu xác định được. Mở **Coverage & policy** để xem tổng số và các thiết lập đã áp dụng.
+Kết quả là `PASS`, `FAIL`, `INCOMPLETE` và `NOT CHECKED`. Coverage một phần, thiết lập policy được áp dụng hoặc ngoại lệ theo phạm vi không làm thay đổi `PASS`; CLI và tab **Findings** trong Code Check liệt kê riêng `IGNORED` (giới hạn coverage hoặc khớp regex), `SKIPPED` (rule đặt thành `skip`) và `EXCEPTION` (ngoại lệ theo phạm vi khớp cùng lý do khai báo). Mỗi dòng có vị trí nguồn nếu xác định được. Trong viewer các dòng này bị ẩn cho tới khi bật **Hiện mục bỏ qua**; terminal in tổng số và các thiết lập đã áp dụng.
 
 Mỗi finding có một loại:
 

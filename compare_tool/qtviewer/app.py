@@ -366,7 +366,7 @@ class MainWindow(AppShell):
         self.changes_dock = dock('changesDock', self.summary, left)
         self.evidence_dock = dock('evidenceDock', self.code_check.evidence_panel, right)
         for panel, title in ((self.files_dock, 'Files'), (self.changes_dock, 'Quick changes'),
-                             (self.evidence_dock, 'Evidence')):
+                             (self.evidence_dock, 'Source')):
             self._text.bind(panel.setWindowTitle, title)
         self.splitDockWidget(self.files_dock, self.changes_dock, Qt.Vertical)
         self.compare_docks = (self.files_dock, self.changes_dock)

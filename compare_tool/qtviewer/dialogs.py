@@ -61,17 +61,18 @@ Check one CURRENT snapshot against its AUTOSAR declarations, without a baseline.
    function mappings and scoped exceptions, or import a policy file. Under
    **Scope**, enter excluded file globs (one per line) and an ignored-port
    regex. Saving reruns the check.
-3. Filter **Findings** by result type or search text, then select a row to read
-   its reason and source context. **Run** (**F5**) checks again.
-4. Open **Coverage & policy** to review checked calls, scope and applied
-   settings.
+3. Each row shows the result, its type (codegen error or rule violation), the
+   problem and `file:line`; a check mark means Auto Fix fixes it. Hover a row
+   for the reason, select it to see the code in **Source**. IGNORED, EXCEPTION
+   and SKIPPED rows are hidden until **Show ignored**. **Run** (**F5**) checks
+   again.
 
 | Result | Meaning |
 |---|---|
 | PASS | No FAIL finding; ignored items, exceptions and skipped rules are listed, not a separate result |
 | NOT CHECKED | Coverage was skipped and no RTE calls were checked |
 | FAIL | At least one FAIL finding: a **codegen error** (C and ARXML disagree; Auto Fix or regenerate) or a **rule violation** (your policy; fix the model or the policy) |
-| INCOMPLETE | Missing input, a scan error or unchecked items; review coverage |
+| INCOMPLETE | Missing input, a scan error or UNCHECKED rows; the summary tooltip shows coverage |
 
 The checker covers generated `.c` Sender/Receiver RTE calls against ARXML,
 configured NVM/DEM interface packages, and forbidden function calls. Set package
@@ -151,17 +152,17 @@ artifact liên quan nên kiểm tra) nằm trong HTML report và output terminal
 2. Trong **Cài đặt → Policy Code Check…**, chỉnh các mẫu, rule, ánh xạ hàm và ngoại lệ,
    hoặc nhập file policy. Trong **Phạm vi**, nhập glob loại trừ (mỗi dòng một mẫu)
    và regex bỏ qua Port. Bấm **Lưu** sẽ chạy lại check.
-3. Lọc **Finding** theo loại kết quả hoặc tìm kiếm, rồi chọn một dòng để xem lý do
-   và ngữ cảnh source. **Chạy** (**F5**) kiểm tra lại.
-4. Mở **Coverage & policy** để xem các RTE call đã kiểm tra, phạm vi và
-   cấu hình đã áp dụng.
+3. Mỗi dòng có kết quả, loại (lỗi codegen hoặc vi phạm rule), lỗi và `file:line`;
+   dấu tích nghĩa là Auto Fix sửa được. Rê chuột lên dòng để xem lý do, chọn dòng
+   để xem code trong **Source**. Các dòng IGNORED, EXCEPTION và SKIPPED bị ẩn cho
+   tới khi bật **Hiện mục bỏ qua**. **Chạy** (**F5**) kiểm tra lại.
 
 | Kết quả | Ý nghĩa |
 |---|---|
 | PASS | Không có finding FAIL; mục ignored, exception và rule bị skip được liệt kê, không thành kết quả riêng |
 | NOT CHECKED | Có phần bị bỏ qua và chưa kiểm tra RTE call nào |
 | FAIL | Có ít nhất một finding FAIL: **lỗi codegen** (C và ARXML không khớp; Auto Fix hoặc gen lại code) hoặc **vi phạm rule** (policy của bạn; sửa model hoặc policy) |
-| INCOMPLETE | Thiếu input, có lỗi quét hoặc mục chưa kiểm tra. Xem coverage |
+| INCOMPLETE | Thiếu input, có lỗi quét hoặc dòng UNCHECKED; tooltip của dòng tóm tắt ghi coverage |
 
 Code Check đối chiếu RTE call Sender/Receiver trong file `.c` được sinh với
 ARXML, kiểm tra Interface Package NVM/DEM đã cấu hình và lời gọi hàm bị cấm.
