@@ -76,7 +76,8 @@ and no confirmation.
    files, **Ctrl+F** searches the open file. Select a **Quick changes** entry to jump to an AUTOSAR or A2L
    change.
 4. Filter files by path, or use **View → Hide identical**. **Comment** and **Unimportant** below the file tree
-   are compare rules: switching one off mutes those differences, and F7/F8 skip them.
+   are compare rules: switching one off mutes those differences, and F7/F8 skip them. **Custom rules**
+   (shown once you have added some) lists each custom rule the same way, so you can mute one rule alone.
 
 | Verdict | Meaning |
 |---|---|
@@ -88,8 +89,10 @@ and no confirmation.
 
 Only proven generator noise is filtered: comments, verified one-to-one generated renames, UUID, date and
 description metadata in ARXML, and layout. Anything else stays a real change, including reordered
-statements. Custom noise rules can be added from **Settings → Compare rules…**; a rule that rewrites too
-much of a file is not applied and the file stays a real change.
+statements. Custom noise rules are added in **Settings → Compare rules…** under **Custom rules**: add a
+file format (masks such as `*.c;*.h`), then rules for it that ignore text, lines or a block between two
+markers, and check each one with **Test**. A rule that would hide too much of a file is not applied there
+and the file says so in its header.
 
 ## Settings and layout
 

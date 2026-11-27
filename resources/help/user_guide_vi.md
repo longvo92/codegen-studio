@@ -75,7 +75,9 @@ xác nhận.
 3. Chọn file trong **Cây file** để xem diff. **F7** / **F8** đến thay đổi trước / sau giữa các file,
    **Ctrl+F** tìm trong file đang mở. Chọn một mục trong **Thay đổi chính** để đến thay đổi AUTOSAR hoặc A2L.
 4. Lọc file theo đường dẫn, hoặc dùng **Xem → Ẩn file Identical**. **Comment** và **Unimportant** dưới cây
-   file là quy tắc so sánh: tắt một mục sẽ làm mờ các khác biệt đó và F7/F8 bỏ qua chúng.
+   file là quy tắc so sánh: tắt một mục sẽ làm mờ các khác biệt đó và F7/F8 bỏ qua chúng. **Quy tắc tùy
+   chỉnh** (hiện khi đã thêm quy tắc) liệt kê từng quy tắc tùy chỉnh theo cách đó, nên có thể làm mờ riêng
+   một quy tắc.
 
 | Verdict | Ý nghĩa |
 |---|---|
@@ -87,8 +89,10 @@ xác nhận.
 
 Chỉ generator noise đã được chứng minh mới bị lọc: comment, đổi tên identifier sinh tự động đã xác minh một-một,
 metadata UUID/ngày/mô tả trong ARXML, và định dạng. Mọi thứ khác vẫn là thay đổi thật, kể cả đổi thứ tự câu
-lệnh. Có thể thêm quy tắc noise riêng từ **Cài đặt → Quy tắc Compare…**; quy tắc viết lại quá nhiều nội dung
-của file sẽ không được áp dụng và file vẫn là thay đổi thật.
+lệnh. Thêm quy tắc noise riêng trong **Cài đặt → Quy tắc Compare…**, mục **Quy tắc tùy chỉnh**: thêm một định
+dạng tệp (mẫu tên tệp như `*.c;*.h`), rồi các quy tắc bỏ qua đoạn khớp, dòng khớp hoặc khối giữa hai dấu, và
+kiểm tra từng quy tắc bằng **Thử**. Quy tắc sẽ ẩn quá nhiều nội dung của file thì không được áp dụng và
+phần đầu file có ghi chú.
 
 ## Cài đặt và bố cục
 

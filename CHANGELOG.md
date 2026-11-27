@@ -14,6 +14,20 @@ All notable changes to this project are documented here. Versions follow
 - Old settings files that still have `compare.skip_var_renames` or `compare.exit_zero` load without a warning or banner; the keys are dropped on the next save. Other unknown keys are still an error.
 - **Simpler Settings.** The Report tab and **Settings → Report options…** are gone, as are the **ARXML only** and **Check consistency** checkboxes and the Settings file label; **Import policy file…** sits above the policy editor. The `report.*`, `compare.arxml_only` and `compare.check_consistency` keys and their command-line options are unchanged, and the dialog keeps their values when you Save, Export or Import.
 - **One settings store.** The viewer reads and writes only `settings.yaml`; preferences saved by releases before 2.3 (the old `CodeGen Inspector` store) are no longer imported. Run any 2.3 to 5.x release once to migrate them first.
+- **Custom rules by file format.** **Settings → Compare rules…** now has a **Custom rules** editor: add a file format (masks such as `*.c;*.h`), then rules that ignore text matching a pattern, lines matching a pattern, or the block between two markers, and check each with **Test**. Older rules load as formats automatically; `examples/rules.json` shows the file.
+- **Each rule is its own category.** Custom-rule differences show under their rule name in the report and the terminal, and the viewer's **Custom rules** menu mutes one rule at a time (F7/F8 skip it); **Unimportant** no longer mutes them.
+- A rule that cannot be applied to a file (a block with a missing end marker, or one that would hide most of the file) leaves a note on that file in the viewer, report, terminal and JSON instead of silently doing nothing.
+
+### If you script this tool
+
+| Before | Now |
+|---|---|
+| `--rules` replaced the rules in `--config` | Both apply. Remove the rules from the config, or stop passing `--config`, for the old result. |
+| JSON hunks of a custom rule had `kind` set to the rule name | `kind` is `"custom"` and the name is in `rule`. |
+| JSON `settings.custom_rules[]` with `extensions` | `masks` replaces `extensions`; entries add `type`, `format` and `source`. |
+| `settings.yaml` with `schema_version: 1` | Loads as before and is written as `schema_version: 2` on the next save (`compare.file_formats` replaces `compare.custom_rules`). Releases up to 5.0.0 cannot read schema 2. |
+| **Unimportant** muted custom-rule rows | Use the **Custom rules** menu; `display.muted_rules` holds the muted names. |
+| A replacement that deleted a comment end or a quote was applied | It is skipped for that file with a note, so such a file can become a real change (exit `1`). |
 
 ## [5.0.0] — 2026-11-25
 
