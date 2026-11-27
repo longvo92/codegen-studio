@@ -5,6 +5,10 @@ All notable changes to this project are documented here. Versions follow
 
 ## [Unreleased]
 
+### Changed
+
+- Old settings files that still have `compare.skip_var_renames` or `compare.exit_zero` load without a warning or banner; the keys are dropped on the next save. Other unknown keys are still an error.
+
 ## [5.0.0] — 2026-11-25
 
 Code Check comes first: open code and see what is wrong, where, and whether one button fixes it.

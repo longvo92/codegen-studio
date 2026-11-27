@@ -35,40 +35,37 @@ def settings_path():
     return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'codegen-studio' / 'settings.yaml'
 
 
-# Settings that existed in an earlier release and were removed on purpose. An
-# old file that still carries one loads with a warning and the key is dropped
-# (the next save no longer writes it); any OTHER unknown key is still an error,
-# so a typo never passes silently.
-_REMOVED_KEYS = {
-    ('compare', 'skip_var_renames'): 'the variable-rename quick check was removed',
-    ('compare', 'exit_zero'): 'exit-zero mode was removed; exit codes are always 0/1/2',
-}
+# Settings that existed in an earlier release and were removed on purpose
+# (the variable-rename quick check, exit-zero mode). An old file that still
+# carries one loads silently and the key is dropped, so the next save no longer
+# writes it; any OTHER unknown key is still an error, so a typo never passes
+# silently.
+_RETIRED_KEYS = frozenset({
+    ('compare', 'skip_var_renames'),
+    ('compare', 'exit_zero'),
+})
 
 
-def _merge(base, supplied, location='config', warnings=None):
+def _merge(base, supplied, location='config'):
     if not isinstance(supplied, dict):
         raise ValueError('{} must be an object'.format(location))
     for key, value in supplied.items():
         if key not in base:
             section = tuple(location.split('.')[1:]) + (key,)
-            reason = _REMOVED_KEYS.get(section)
-            if reason is None:
+            if section not in _RETIRED_KEYS:
                 raise ValueError('unknown setting: {}.{}'.format(location, key))
-            if warnings is not None:
-                warnings.append('setting {} is ignored: {}'.format('.'.join(section), reason))
             continue
         if isinstance(base[key], dict):
-            _merge(base[key], value, '{}.{}'.format(location, key), warnings)
+            _merge(base[key], value, '{}.{}'.format(location, key))
         else:
             base[key] = value
 
 
-def validate(supplied, warnings=None):
-    """Settings merged over the defaults, or ``ValueError``. A removed legacy
-    key is dropped; when ``warnings`` is a list, one message per dropped key
-    is appended to it."""
+def validate(supplied):
+    """Settings merged over the defaults, or ``ValueError``. A retired legacy
+    key is dropped silently."""
     config = defaults()
-    _merge(config, supplied, warnings=warnings)
+    _merge(config, supplied)
     if type(config['schema_version']) is not int or config['schema_version'] != 1:
         raise ValueError('unsupported schema_version')
     if config['appearance']['language'] not in ('en', 'vi'):
@@ -154,9 +151,9 @@ def parse_yaml(raw):
     return supplied
 
 
-def load(path, warnings=None):
+def load(path):
     supplied = parse_yaml(Path(path).read_text(encoding='utf-8'))
-    return validate(supplied, warnings)
+    return validate(supplied)
 
 
 def save(path, config):

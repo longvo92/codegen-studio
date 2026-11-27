@@ -65,45 +65,37 @@ class TestConfig(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     config.load(self.path)
 
-    def test_removed_legacy_keys_load_with_one_warning_each(self):
+    def test_retired_keys_load_silently_and_are_dropped_on_save(self):
         self.path.write_text(LEGACY, encoding='utf-8')
-        warnings = []
-        loaded = config.load(self.path, warnings)
+        loaded = config.load(self.path)
         self.assertEqual(loaded['compare']['exclude'], ['*.bak'])
         self.assertNotIn('skip_var_renames', loaded['compare'])
         self.assertNotIn('exit_zero', loaded['compare'])
-        self.assertEqual(len(warnings), 2)
-        self.assertIn('compare.skip_var_renames', warnings[0])
-        self.assertIn('compare.exit_zero', warnings[1])
-        # a warnings list is optional; the keys are dropped either way
-        self.assertEqual(config.load(self.path), loaded)
-        # saved settings no longer carry the keys
         config.save(self.path, loaded)
         text = self.path.read_text(encoding='utf-8')
         self.assertNotIn('skip_var_renames', text)
         self.assertNotIn('exit_zero', text)
-        warnings = []
-        config.load(self.path, warnings)
-        self.assertEqual(warnings, [])
+        self.assertEqual(config.load(self.path), loaded)
 
-    def test_removed_key_only_counts_in_its_own_section(self):
+    def test_retired_key_only_counts_in_its_own_section(self):
         for content in ('schema_version: 1\nexit_zero: true\n',
                         'schema_version: 1\nreport:\n  exit_zero: true\n',
                         'schema_version: 1\ncompare:\n  skip_var_rename: true\n'):
             with self.subTest(content=content):
                 self.path.write_text(content, encoding='utf-8')
                 with self.assertRaises(ValueError):
-                    config.load(self.path, [])
+                    config.load(self.path)
 
-    def test_cli_prints_legacy_key_warnings_to_stderr(self):
+    def test_cli_loads_retired_keys_silently(self):
         self.path.write_text(LEGACY, encoding='utf-8')
         output = Path(self.temp.name) / 'resolved.yaml'
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             self.assertEqual(main(['--config', str(self.path), '--export-config', str(output)]), 0)
-        self.assertIn('setting compare.skip_var_renames is ignored', err.getvalue())
-        self.assertIn('setting compare.exit_zero is ignored', err.getvalue())
-        self.assertNotIn('exit_zero', output.read_text(encoding='utf-8'))
+        self.assertEqual(err.getvalue(), '')
+        written = output.read_text(encoding='utf-8')
+        self.assertNotIn('exit_zero', written)
+        self.assertNotIn('skip_var_renames', written)
 
     def test_unquoted_off_remains_policy_severity(self):
         self.path.write_text('schema_version: 1\ncode_check:\n  policy:\n'

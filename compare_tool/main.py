@@ -642,13 +642,8 @@ def main(argv=None):
     if args.clear_exclude:
         args.exclude = []
     from . import config as app_config
-    # removed legacy keys in --config: printed here, and handed to the viewer,
-    # whose packaged launch has no console to show stderr
-    config_warnings = args._config_warnings = []
     try:
-        settings = app_config.load(args.config, config_warnings) if args.config else None
-        for warning in config_warnings:
-            print('warning: {}: {}'.format(args.config, warning), file=sys.stderr)
+        settings = app_config.load(args.config) if args.config else None
         if settings is not None or args.export_config:
             settings = settings or app_config.defaults()
             compare = settings['compare']
@@ -904,8 +899,7 @@ def _run(ap, args, zip_temp):
             return run_viewer(old_dir, new_dir, exclude=args.exclude,
                               arxml_only=args.arxml_only, theme_name=args.theme,
                               user_rules=user_rules if args.rules else None,
-                              temporary_root=zip_temp[0], app_config=args._app_config,
-                              config_warnings=args._config_warnings)
+                              temporary_root=zip_temp[0], app_config=args._app_config)
         except ImportError as e:
             # a stdlib-only install (the .pyz, a locked-down box) has no Qt.
             # Say so plainly instead of dumping a traceback.

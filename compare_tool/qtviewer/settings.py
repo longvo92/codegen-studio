@@ -44,12 +44,10 @@ class YamlSettings:
     def __init__(self, path=None, *, recovering=False):
         self.path = app_config.settings_path() if path is None else path
         self.recovering = recovering
-        # removed legacy keys dropped while loading; the window shows them
-        self.warnings = []
         if recovering:
             self.config = app_config.defaults()
         else:
-            self.config = (app_config.load(self.path, self.warnings) if self.path.exists()
+            self.config = (app_config.load(self.path) if self.path.exists()
                            else self._migrate())
         self._pending = None
 
@@ -427,11 +425,8 @@ class SettingsDialog(QDialog):
         path, _ = QFileDialog.getOpenFileName(self, self._text('Import Config…'), '', 'YAML (*.yaml *.yml)')
         if path:
             try:
-                warnings = []
-                self._load_fields(app_config.load(path, warnings))
+                self._load_fields(app_config.load(path))
                 self._replaced_config = True
-                if warnings:
-                    QMessageBox.information(self, self._text('Settings'), '\n'.join(warnings))
             except (OSError, UnicodeError, ValueError) as exc:
                 QMessageBox.warning(self, self._text('Settings'), str(exc))
 
