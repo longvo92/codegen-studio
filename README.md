@@ -8,79 +8,74 @@
 [![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22A699.svg)](LICENSE)
 
-[Download](https://github.com/longvo92/codegen-compare-tool/releases/latest) · [Quick start](#quick-start) · [Features](#features-and-outputs) · [User Guide](docs/usage.md) · [Tiếng Việt](docs/vi/README.md)
+[Download](https://github.com/longvo92/codegen-compare-tool/releases/latest) · [Quick start](#quick-start) · [User Guide](resources/help/user_guide.md) · [Command line](docs/cli.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
-Compare AUTOSAR MATLAB/Simulink codegen folders or ZIPs and review C/C++, ARXML, RTE and A2L changes. Only proven generator noise is filtered; unexplained differences remain real changes.
+A Windows desktop app and command-line tool for AUTOSAR MATLAB/Simulink generated code. Open one
+folder or ZIP and **Code Check** lists where the C code and the ARXML disagree; **Auto Fix** adds the
+missing ARXML declarations. Open two generations and **Compare** shows the C/C++, ARXML, RTE and A2L
+changes, filtering only proven generator noise: anything unexplained stays a real change.
+
+## Features
+
+| Area | Use it to |
+|---|---|
+| Code Check | Check one folder or ZIP: codegen errors and rule violations with type, problem, `file:line` and source |
+| Auto Fix | Add the validated Sender/Receiver declarations from the generated ARXML, all or nothing, with Undo |
+| Compare | Review two folders, ZIPs or Git commits side by side, with a Quick changes list for AUTOSAR and A2L |
+| Noise filtering | Hide comments, verified generated renames and ARXML metadata; custom rules are guarded |
+| Reports | Export an offline HTML report; JSON and SARIF for pipelines |
+| Everywhere | Light and dark theme, English or Tiếng Việt, drag & drop, portable YAML settings |
 
 ## Quick start
 
-1. Download `compare-tool.exe` from [Releases](https://github.com/longvo92/codegen-compare-tool/releases/latest) and open it. No Python installation is needed.
-2. Open a folder or ZIP (**File → Open folder…**, or drop it): Code Check runs at once and lists each codegen error or rule violation with its location. **Auto Fix** repairs the codegen errors when it can.
-3. To compare two generations, open BASELINE and CURRENT (**File → Open folders…**); review the diff in the viewer or export an offline HTML report.
+1. Download `compare-tool.exe` from [Releases](https://github.com/longvo92/codegen-compare-tool/releases/latest) and open it. No Python is needed.
+2. **File → Open folder…** (or drop a folder or ZIP): Code Check runs at once. Press **Auto Fix** to repair codegen errors.
+3. **File → Open folders…** sets BASELINE and CURRENT to compare; **Export report…** saves the HTML report.
 
-For CLI use, download `compare_tool.pyz` and run it with Python 3.8+, or use the source commands below. Replace `python -m compare_tool` with `compare-tool.exe` or `python compare_tool.pyz` for downloaded builds.
+Sample inputs are in [tests/fixtures/demo](tests/fixtures/demo).
+
+## Command line
+
+```bash
+python -m compare_tool --check-current current
+python -m compare_tool baseline current --report report.html
+```
+
+Download `compare_tool.pyz` for a standard-library-only CLI (Python 3.8+), or run from source. Exit code `0` is clean,
+`1` real changes or failed rules, `2` an incomplete scan or an error. Flags, JSON/SARIF output and policy files are in
+[docs/cli.md](docs/cli.md), or run `python -m compare_tool --help`.
 
 ## Run from source
 
 ```bash
 git clone https://github.com/longvo92/codegen-compare-tool.git
 cd codegen-compare-tool
-python -m compare_tool baseline current --report report.html
-```
-
-Compare and Code Check CLI use only the Python standard library. To install the viewer and Auto Fix (`lxml`):
-
-```bash
 python -m pip install -e ".[viewer,arxml]"
 python -m compare_tool
 ```
 
-The viewer can import/export portable YAML settings with Code Check policy and custom noise rules. CLI reads YAML only with `--config settings.yaml`; see the [User Guide](docs/usage.md#portable-settings). A Python CLI installation needs `pip install "codegen-compare-tool[config]"` for YAML.
+The comparison and Code Check CLI use only the Python standard library. `viewer` adds PySide6; `arxml` adds `lxml` for Auto Fix; `config` adds YAML for the CLI.
 
-Sample inputs: [tests/fixtures/demo](tests/fixtures/demo).
+## Outputs
 
-## Usage
-
-```bash
-python -m compare_tool baseline current --no-report
-python -m compare_tool --check-current current
-```
-
-## Features and outputs
-
-| Feature / output | Use it to |
+| Job | Output |
 |---|---|
-| Folder or ZIP comparison | Compare C/C++, ARXML, RTE and A2L baselines |
-| Noise filtering | Filter proven generator noise while retaining unexplained changes |
-| Desktop viewer | Review changes side by side |
-| Code Check (default view) | Check one CURRENT folder/ZIP: codegen errors and rule violations with type, problem, `file:line` and source |
-| Auto Fix | Add the validated S/R declarations from generated ARXML to CURRENT when C and ARXML disagree, all or nothing; `--check-current --auto-fix` in the terminal. |
-| HTML report | Share results offline or as a CI artifact |
-| `--no-report` | Review summaries and diagnostics in the terminal |
-| `--check-current PATH` | Check CURRENT RTE/ARXML consistency before delivery |
-| `--json` / `--sarif` | Export comparison results and CURRENT findings for pipelines |
-| `--baseline-rev` / `--current-rev` | Compare Git revisions from the CLI |
+| Compare | `compare_report.html`, or the path given to `--report` / **Export report…** |
+| `--json` / `--sarif` | Versioned result and SARIF 2.1.0 findings, with the CURRENT check when it ran |
+| Auto Fix | Edited ARXML in CURRENT; `--auto-fix` in the terminal |
 
-CURRENT consistency findings appear in Code Check and the terminal. With `--check-current` or `--check-consistency`, JSON/SARIF also carry them; see [Pipeline migration](docs/usage.md#pipeline-migration) when upgrading a script.
+## Limitations
 
-## Review the results
-
-- **Modified**, **Added** and **Deleted** need review. **Comment** and **Unimportant** contain only comments or proven noise. **Not compared** indicates an error.
-- Overview groups changes by model/SWC, including ports, runnables, events, RTE access and A2L objects.
-- Old/new regeneration warnings are advisory; unchanged output does not prove regeneration history.
-- `--check-current` exits `1` for failed rules and `2` for missing input or scan errors. Unchecked items are listed as UNCHECKED. See the [User Guide](docs/usage.md#consistency-check) for scope and exceptions.
-- Comparisons exit `0` when clean, `1` for real changes or enabled consistency failures, and `2` for errors/incomplete scans.
+- Code Check reads generated `.c` files: Sender/Receiver RTE calls, NVM/DEM packages and forbidden calls. It does not expand macros or check BSW integration.
+- Auto Fix covers Sender/Receiver additions only, never ZIPs or Git revisions, and Undo lasts for the session.
+- Statement reorders are reported as real changes.
 
 ## Documentation
 
-- [User Guide](docs/usage.md) — viewer, CLI, noise rules and CI
-- [Architecture](docs/architecture.md) — components, contracts, verification and builds
-- [Contributing](CONTRIBUTING.md) — setup and change requirements
-- [Changelog](CHANGELOG.md) — release notes
-
-See [CLI flags](docs/usage.md#cli-flags) for defaults and supported combinations, or run `python -m compare_tool --help`. HTML reports work offline without a server or external assets.
+- [User Guide](resources/help/user_guide.md) · [Hướng dẫn tiếng Việt](resources/help/user_guide_vi.md)
+- [Command line](docs/cli.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 ## License
 

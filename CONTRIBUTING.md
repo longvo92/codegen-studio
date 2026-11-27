@@ -23,7 +23,7 @@ python -m pip install -e ".[viewer]"
 - Keep Qt imports in `compare_tool/qtviewer/`; shared models must work without Qt.
 - Test new noise rules with both a noise-only case and a nearby real change.
 - Keep CLI, viewer and report decisions consistent.
-- Update task-oriented English/Vietnamese guides when usage changes. Put release notes in [CHANGELOG.md](CHANGELOG.md).
+- Update `resources/help/user_guide.md` and `user_guide_vi.md` when what a user does or sees changes, and [docs/cli.md](docs/cli.md) when a flag or exit code changes (see "User documentation" in [AGENTS.md](AGENTS.md)). Put release notes in [CHANGELOG.md](CHANGELOG.md).
 
 ## Verification
 

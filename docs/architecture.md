@@ -1,6 +1,6 @@
 # Architecture
 
-[Tiếng Việt](vi/architecture.md) · [AGENTS.md](../AGENTS.md) · [Contributing](../CONTRIBUTING.md)
+[AGENTS.md](../AGENTS.md) · [Contributing](../CONTRIBUTING.md)
 
 The CLI, HTML report and Qt viewer share one scan result. The core and zipapp support Python 3.8+ using only the standard library; Qt is optional and loaded lazily.
 
@@ -126,7 +126,7 @@ CURRENT policy also checks configured NVM/DEM interface packages through runnabl
 | Input/scan/parse/output error or missing required input | 2 |
 | Unchecked coverage | Reports `INCOMPLETE` without changing the exit code |
 
-Checks preserve full runnable/SWC identity, SYMBOL/prefix and access references; orphan matching is per runnable. YAML supports the existing settings; JSON adds scoped mappings/exceptions. See [User Guide](usage.md#consistency-check) for policy and coverage boundaries.
+Checks preserve full runnable/SWC identity, SYMBOL/prefix and access references; orphan matching is per runnable. YAML supports the existing settings; JSON adds scoped mappings/exceptions. See the [command-line reference](cli.md#consistency-check) for policy and coverage boundaries.
 
 The shared `c_source.py` lexical view handles C line splicing before comments/literals and maps findings back to physical source lines. Direct-call inspection excludes declarations and recognizes parenthesized function names. Scanner file contents and move counters are reused within a run; interface/SWC summaries share parsed XML trees.
 
@@ -145,7 +145,7 @@ Keep these decisions outside renderers. Viewer scans run in `qtviewer/worker.py`
 
 `compare_tool/config.py` owns the versioned YAML settings shared by viewer and opt-in CLI `--config`. `qtviewer/settings.py` migrates legacy QSettings once and edits the user's YAML file; `qtviewer/policy_editor.py` edits the embedded checker policy as structured fields. `qtviewer/shell.py` owns the application shell (`AppShell`: menu bar helpers, Recent sources, geometry) and `WindowState`, the machine-local `window-state.json` beside `settings.yaml`; it never enters the portable config, and an unreadable state file only resets the window. Menu-bar quick switches save one key through `save_settings_values`, so launch overrides stay in memory. PyYAML is optional for the comparison core and bundled for packaged config use. `qtviewer/i18n.py` binds GUI text to a Vietnamese catalog. Structured messages keep their English string value for CLI and reports and expose templates and values for translation in the viewer. Language and display changes render existing results without running either worker again.
 
-Help embeds its bilingual guide and About content. `resources.doc_text` reads the changelog from the checkout, frozen executable assets, or package data inside the zipapp, keeping Release notes available offline.
+Help shows the guide from `resources/help/user_guide.md` (Vietnamese: `user_guide_vi.md`, chosen by the GUI language) through `resources.guide_text`, and About from `qtviewer/dialogs.py`. `resources.doc_text` reads the changelog from the checkout, frozen executable assets, or package data inside the zipapp. The packaging spec bundles `resources/help`, so Help and Release notes work offline.
 
 `main.viewer_requested` selects the front end. `run_compare` removes stale target HTML before scanning; write failures preserve terminal results and exit 2. Full report rendering returns HTML plus diagnostics internally; the string-returning builder remains available. Source rendering failures retain partial HTML with a global incomplete banner and force CLI exit 2, including JSON exit metadata; GUI export reports the incomplete output. Raw scan verdicts/counts remain unchanged. `--no-report` skips HTML and leaves existing reports untouched. `summary_lines` and `diagnostic_lines` consume the raw scan without changing results.
 

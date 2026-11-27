@@ -24,12 +24,13 @@ _root = os.path.dirname(_here)
 # icons and keep only their labels).
 _HIDDEN = ['compare_tool.qtviewer.app', 'PySide6.QtSvg', 'lxml.etree']
 
-# Images the viewer loads at runtime, plus the changelog its "Release notes"
-# dialog shows. compare_tool.resources looks for them under sys._MEIPASS
+# Images the viewer loads at runtime, plus the user guide and the changelog the Help
+# dialogs show. compare_tool.resources looks for them under sys._MEIPASS
 # first, which is exactly where these land.
 _DATAS = [
     (os.path.join(_root, 'resources', 'icons'), os.path.join('resources', 'icons')),
     (os.path.join(_root, 'resources', 'logo'), os.path.join('resources', 'logo')),
+    (os.path.join(_root, 'resources', 'help'), os.path.join('resources', 'help')),
     (os.path.join(_root, 'CHANGELOG.md'), '.'),
 ]
 _yaml_distribution = importlib.metadata.distribution('PyYAML')

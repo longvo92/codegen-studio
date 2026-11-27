@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from compare_tool.resources import doc_file, doc_text, find, icon_file, logo_file
+from compare_tool.resources import doc_file, doc_text, find, guide_text, icon_file, logo_file
 
 BUTTON_ICONS = ('nav-first-change', 'nav-prev-change', 'nav-next-change',
                 'nav-last-change', 'export', 'report')
@@ -31,6 +31,13 @@ class TestResourceLookup(unittest.TestCase):
     def test_logo_assets_are_shipped(self):
         for name in ('logo-full.png', 'app.ico', 'logo-mark-256.png'):
             self.assertIsNotNone(logo_file(name), 'missing logo: {}'.format(name))
+
+    def test_user_guides_are_shipped_and_parallel(self):
+        english, vietnamese = guide_text('en'), guide_text('vi')
+        self.assertTrue(english.startswith('# User Guide'))
+        self.assertTrue(vietnamese.startswith('# Hướng dẫn sử dụng'))
+        count = [sum(line.startswith('## ') for line in text.splitlines()) for text in (english, vietnamese)]
+        self.assertEqual(count[0], count[1])
 
     def test_release_notes_document_is_shipped(self):
         self.assertIsNotNone(doc_file('CHANGELOG.md'))
