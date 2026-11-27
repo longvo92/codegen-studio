@@ -12,6 +12,7 @@ from qtsupport import temp_store
 from test_gitsource import _git, _git_available, _graph_fixture
 
 from compare_tool import gitsource
+from compare_tool.sources import FOLDER, GIT, OpenRequest, SourceSpec
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 try:
@@ -26,6 +27,14 @@ try:
     HAVE_QT = True
 except ImportError:
     HAVE_QT = False
+
+
+def _open_choice(win, choice):
+    """What Git compare does with a picked comparison."""
+    folder = choice.folder
+    current = (SourceSpec(GIT, folder, choice.current.sha) if choice.current
+               else SourceSpec(FOLDER, folder))
+    return win.open_sources(OpenRequest(current, SourceSpec(GIT, folder, choice.baseline.sha)))
 
 
 @unittest.skipUnless(HAVE_QT and _git_available(), 'Git and PySide6 required')
@@ -109,7 +118,7 @@ class TestGitPicker(unittest.TestCase):
         self.choose_action(dlg, pos, 'Compare selected')
         with patch('compare_tool.qtviewer.app.pick_commit', return_value=dlg.chosen):
             win._pick_commit()
-        self.wait(lambda: win._git_worker is None and bool(win._raw_results))
+        self.wait(lambda: win._open_worker is None and bool(win._raw_results))
         self.assertEqual(win._raw_results['model.c']['status'], 'real-change')
         self.assertEqual((Path(win.old) / 'model.c').read_text(), 'int limit = 1;\n')
         self.assertEqual((Path(win.new) / 'model.c').read_text(), 'int limit = 2;\n')
@@ -141,7 +150,7 @@ class TestGitPicker(unittest.TestCase):
         entry = git_entry(self.folder, self.graph['base'].sha, self.graph['head'].sha)
         win.views.setCurrentIndex(1)
         win._open_recent(entry)
-        self.wait(lambda: win._git_worker is None and bool(win._raw_results))
+        self.wait(lambda: win._open_worker is None and bool(win._raw_results))
         # findings first; the Git CURRENT is checked as well as compared
         self.assertIs(win.views.currentWidget(), win.code_check)
         self.assertEqual(win._raw_results['model.c']['status'], 'real-change')
@@ -153,7 +162,7 @@ class TestGitPicker(unittest.TestCase):
         self.addCleanup(win.close)
         with patch('compare_tool.qtviewer.app.QMessageBox.critical') as critical:
             win._open_recent(git_entry(self.folder, 'f' * 40, None))
-            self.wait(lambda: win._git_worker is None)
+            self.wait(lambda: win._open_worker is None)
         critical.assert_called_once()
         self.assertEqual(win._raw_results, {})
         self.assertIsNone(win.old)
@@ -171,8 +180,8 @@ class TestGitPicker(unittest.TestCase):
         previous = source.read_bytes()
         try:
             source.write_text('int limit = 9;\n', encoding='utf-8')
-            win._prepare_git_comparison(dlg.chosen)
-            self.wait(lambda: win._git_worker is None and bool(win._raw_results))
+            _open_choice(win, dlg.chosen)
+            self.wait(lambda: win._open_worker is None and bool(win._raw_results))
             self.assertEqual(win.new, self.folder)
             self.assertEqual(win._raw_results['model.c']['status'], 'real-change')
             self.assertIn('Includes uncommitted changes', win.diff._new_label[1])
@@ -307,8 +316,8 @@ class TestGitPicker(unittest.TestCase):
         missing = self.graph['head']._replace(sha='1' * 40)
         choice = GitComparison(self.folder, self.root, 'gen', self.graph['base'], missing)
         with patch('compare_tool.qtviewer.app.QMessageBox') as messages:
-            win._prepare_git_comparison(choice)
-            self.wait(lambda: win._git_worker is None)
+            _open_choice(win, choice)
+            self.wait(lambda: win._open_worker is None)
         messages.critical.assert_called_once()
         self.assertEqual((win.old, win.new), previous)
         self.assertIsNone(win.worker)

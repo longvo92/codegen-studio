@@ -27,6 +27,7 @@ from compare_tool import config as app_config
 from compare_tool.config import SettingsStore
 from compare_tool.consistency import current_tree_check, load_checker_config
 from compare_tool.main import main
+from compare_tool.sources import FOLDER, ZIP, OpenRequest, SourceSpec
 
 _APP = None
 
@@ -205,6 +206,7 @@ class TestCodeCheckWorkspace(unittest.TestCase):
         (old / 'x.c').write_text('int x = 1;')
         (new / 'x.c').write_text('int x = 2;')
         self.win.old, self.win.new = str(old), str(new)
+        self.win._request = OpenRequest(SourceSpec(FOLDER, str(new)), SourceSpec(FOLDER, str(old)))
         self.win._raw_results = scanner.scan(old, new)
         output = self.root / 'partial.html'
         with mock.patch('compare_tool.qtviewer.app.QFileDialog.getSaveFileName',
@@ -539,25 +541,27 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertIs(self.page.check, check)
         self.assertEqual(self.page.result_source.text(), 'Results for: ' + str(self.root.resolve()))
 
-    def test_zip_source_survives_for_inspection_and_is_cleaned_on_rerun(self):
+    def test_a_zip_source_is_unpacked_by_the_window_and_named_by_its_file(self):
         self.code.write_text('void Ctrl_Step(void) { Rte_Write_Speed_Value(); }', encoding='utf-8')
         archive = Path(self.temp.name) / 'delivery.zip'
         with zipfile.ZipFile(archive, 'w') as out:
             for path in self.root.iterdir():
                 out.write(path, 'delivery/' + path.name)
-        self.page.set_source(str(archive), run=False)
-        self.run_check()
-        extracted = self.page.root
-        self.assertTrue(extracted.is_dir())
+        self.win.open_sources(OpenRequest(SourceSpec(ZIP, str(archive))))
+        self.settle(lambda: self.page.check is not None and not self.page.is_running())
+        # the checker reads a folder under the window's scratch, and says it is the ZIP
+        self.assertTrue(self.win._temporary_source(self.page.source_path))
+        self.assertEqual(self.page.result_source.text(), 'Results for: ' + str(archive))
         self.assertIn('Rte_Write', self.page.source_preview.toPlainText())
-        self.page.set_source(str(self.root), run=False)
-        self.run_check()
-        self.assertFalse(extracted.exists())
+        # a plain folder is not scratch, so Auto Fix may still write there
+        self.win.open_sources(OpenRequest(SourceSpec(FOLDER, str(self.root))))
+        self.settle(lambda: not self.page.is_running())
+        self.assertFalse(self.win._temporary_source(self.page.source_path))
 
     def test_switching_modes_preserves_compare_and_check_results(self):
         demo = Path(__file__).parent / 'fixtures' / 'demo'
-        self.win.old, self.win.new = str(demo / 'old'), str(demo / 'new')
-        self.win._start_scan()
+        self.win.open_sources(OpenRequest(SourceSpec(FOLDER, str(demo / 'new')),
+                                          SourceSpec(FOLDER, str(demo / 'old'))))
         # a compare checks its CURRENT too
         self.assertEqual(self.page.source_path, str(demo / 'new'))
         self.settle(lambda: bool(self.win._raw_results) and not self.win.worker.isRunning()
@@ -582,15 +586,16 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         data.setUrls([QUrl.fromLocalFile(str(self.root))])
         event = QDropEvent(QPointF(20, 20), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier)
         self.win.dropEvent(event)
-        self.assertEqual(Path(self.page.source_path), self.root.resolve())
+        self.assertTrue(os.path.samefile(self.page.source_path, self.root))
         self.assertIsNone(self.win.old)
         self.assertIsNone(self.win.new)
         self.assertIs(self.win.views.currentWidget(), self.page)
         self.settle(lambda: self.page.check is not None and not self.page.is_running())
         self.assertEqual(self.page.status.text(), 'PASS')
         self.assertIsNone(self.win.worker)   # nothing to compare
-        self.assertEqual(self.win.window_state.recent[0],
-                         {'kind': 'folder', 'path': str(self.root.resolve())})
+        entry = self.win.window_state.recent[0]
+        self.assertEqual(entry['kind'], 'folder')
+        self.assertTrue(os.path.samefile(entry['path'], self.root))
 
     def test_two_dropped_folders_compare_and_check_current(self):
         demo = Path(__file__).parent / 'fixtures' / 'demo'
@@ -605,11 +610,11 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
                     and self.page.check is not None and not self.page.is_running())
         self.assertTrue(self.win._raw_results)
 
-    def test_open_folders_waits_for_a_running_compare(self):
+    def test_open_waits_for_a_running_compare(self):
         self.win.worker = mock.Mock(isRunning=lambda: True)
         try:
-            with mock.patch('compare_tool.qtviewer.app.pick_folders') as pick:
-                self.win._pick_folders()
+            with mock.patch('compare_tool.qtviewer.app.pick_open') as pick:
+                self.win._pick_sources()
             pick.assert_not_called()
         finally:
             self.win.worker = None
@@ -718,8 +723,8 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         record = Path(self.temp.name) / 'codegen-review.json'
         record.write_text('Existing review file must not be rewritten.', encoding='utf-8')
         before = record.read_bytes(), record.stat().st_mtime_ns
-        self.win.old = self.win.new = str(self.root)
-        self.win._start_scan()
+        self.win.open_sources(OpenRequest(SourceSpec(FOLDER, str(self.root)),
+                                          SourceSpec(FOLDER, str(self.root))))
         self.settle(lambda: bool(self.win._raw_results) and not self.win.worker.isRunning())
         output = Path(self.temp.name) / 'report.html'
         with mock.patch('compare_tool.qtviewer.app.QFileDialog.getSaveFileName', return_value=(str(output), '')), \

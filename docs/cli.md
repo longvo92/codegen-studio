@@ -11,7 +11,7 @@ python -m compare_tool baseline current --report report.html
 python -m compare_tool baseline current --no-report
 ```
 
-Two input paths select CLI comparison; without both paths, the tool opens the viewer. Use `--qt` / `--viewer` to open supplied inputs in the viewer, or `--check-current PATH` to check one input in the terminal. Quote paths, labels, globs and regexes that contain spaces or shell characters.
+Two input paths select CLI comparison; without both paths, the tool opens the viewer. Use `--qt` / `--viewer` to open supplied inputs (each an existing folder or ZIP) in the viewer, or `--check-current PATH` to check one input in the terminal. Quote paths, labels, globs and regexes that contain spaces or shell characters.
 
 ### CLI flags
 

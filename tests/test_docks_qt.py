@@ -32,7 +32,8 @@ def _settle(app, win, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         app.processEvents()
-        if win._raw_results and not (win.worker and win.worker.isRunning()):
+        if (win._raw_results and not (win.worker and win.worker.isRunning())
+                and not win.code_check.is_running()):
             for _ in range(10):
                 app.processEvents()
             return

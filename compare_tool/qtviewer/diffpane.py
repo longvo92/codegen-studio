@@ -1002,16 +1002,12 @@ class DiffPane(QStackedWidget):
         self._last = None
         self._cur_idx = 0
 
-    def show_drop_hint(self, old=None):
-        """Landing screen when no folders are chosen yet. Two lines: it is a
-        splash, not documentation -- the toolbar buttons are right there, and
-        the User guide holds the rest."""
-        if old:
-            self._set_message(Message('BASELINE: {}\n\nNow drop the CURRENT folder.', Path(old).name or old))
-        else:
-            # the git way in gets a mention: a landing screen that only talks
-            # about a pair of folders hides half the tool
-            self._set_message('Drop the BASELINE and CURRENT folders (or .zip artifacts) here.\nOr use File → Open folders… (Ctrl+O), or File → Git compare… (Ctrl+G) for one folder and its own history.')
+    def show_drop_hint(self):
+        """Landing screen when no sources are chosen yet. Two lines: it is a
+        splash, not documentation -- the User guide holds the rest."""
+        self._set_message('Drop a folder or ZIP here to check it, or two to compare them.\n'
+                          'Or use File → Open… (Ctrl+O), or File → Git compare… (Ctrl+G) '
+                          'for one folder and its own history.')
         self._logo.setVisible(True)
         self._forget_file()
         self.setCurrentIndex(0)

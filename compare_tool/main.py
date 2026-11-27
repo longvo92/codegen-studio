@@ -10,7 +10,6 @@ been a folder, then the temp directory is removed on exit.
 """
 
 import argparse
-import os
 import platform
 import shutil
 import sys
@@ -18,7 +17,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-from . import (APP_NAME, __version__, consistency, gitsource, serialize, theme, userrules,
+from . import (APP_NAME, __version__, consistency, serialize, sources, theme, userrules,
                zipsource)
 from .diff_engine import RULES, ruleset_for
 from .fileio import write_text_atomic
@@ -584,55 +583,51 @@ def viewer_requested(argv):
         return False  # bad usage: keep the console, argparse prints there
 
 
-def _resolve_source(ap, arg, zip_temp):
+def _scratch(box):
+    """The run's scratch folder for unpacked ZIPs and Git snapshots, created
+    on first use and boxed so ``main`` can remove it however the run ends."""
+    if box[0] is None:
+        box[0] = tempfile.mkdtemp(prefix='codegen-compare-src-')
+    return box[0]
+
+
+def _cli_folder_or_zip(ap, arg, zip_temp):
     """A folder argument that may be a ``.zip``. Returns ``(root, label)``.
 
-    A zip is unpacked read-only into a shared temp directory (created lazily,
-    boxed in ``zip_temp`` so the caller can clean it up) and labelled by its
+    A zip is unpacked read-only into the scratch folder and labelled by its
     file name -- the temp path names nothing a reviewer would recognise. A zip
     that cannot be read is loud and fatal, never a silent empty folder.
     """
     p = Path(arg)
     if not zipsource.is_zip(p):
         return p, None
-    if zip_temp[0] is None:
-        zip_temp[0] = tempfile.mkdtemp(prefix='codegen-compare-zip-')
+    spec = sources.SourceSpec(sources.ZIP, str(p))
     try:
-        return zipsource.extract(p, zip_temp[0]), p.name
-    except zipsource.ZipError as e:
-        ap.error('cannot use {} as a compare source: {}'.format(arg, e))
+        return sources.resolve(spec, _scratch(zip_temp)).root, p.name
+    except sources.SourceError as e:
+        ap.error('cannot use {} as a compare source: {}'.format(arg, e.reason))
 
 
-def _git_source(ap, arg, rev, temp_box, side):
+def _cli_git(ap, arg, rev, temp_box, side):
     """``old_dir``/``new_dir`` read from a Git revision. Returns
     ``(root, label)``; every Git or path failure is a usage error (exit 2),
     never an empty tree."""
-    # abspath first: before Python 3.10, Windows resolve() leaves a missing
-    # relative path relative, and a folder deleted from the work tree is missing
-    path = Path(os.path.abspath(arg)).resolve()
-    probe = path
-    while not probe.is_dir() and probe != probe.parent:
-        probe = probe.parent  # the folder may be gone from the working tree
+    spec = sources.SourceSpec(sources.GIT, arg, rev)
     try:
-        root = gitsource.repo_root(probe, strict=True)
-        if root is None:
-            raise gitsource.GitError('not inside a Git repository')
-        sub = gitsource.rel_in_repo(root, path)
-        sha = gitsource.resolve_sha(root, rev)
-        if temp_box[0] is None:
-            temp_box[0] = tempfile.mkdtemp(prefix='codegen-compare-src-')
-        out = gitsource.export(root, sha, sub, temp_box[0])
-    except (gitsource.GitError, ValueError) as e:
-        ap.error('cannot read {} {} at {}: {}'.format(side, arg, rev, e))
-    return out, '{} @ {} ({})'.format(Path(arg).as_posix(), rev, sha[:12])
+        resolved = sources.resolve(spec, _scratch(temp_box))
+    except sources.SourceError as e:
+        ap.error('cannot read {} {} at {}: {}'.format(side, arg, rev, e.reason))
+    return resolved.root, '{} @ {} ({})'.format(Path(arg).as_posix(), rev, resolved.commit.sha[:12])
 
 
-def _viewer_source(ap, arg, zip_temp):
-    """A viewer folder argument as a path string, a ``.zip`` unpacked first.
-    ``None`` (no folder given) is passed straight through."""
+def _viewer_path(ap, arg):
+    """A viewer argument as a path string: an existing folder or a readable
+    ZIP (the window unpacks it). ``None`` (no folder given) passes through."""
     if not arg:
         return arg
-    return str(_resolve_source(ap, arg, zip_temp)[0])
+    if not (Path(arg).is_dir() or zipsource.is_zip(arg)):
+        ap.error('{} is not a folder or a readable ZIP'.format(arg))
+    return str(arg)
 
 
 def main(argv=None):
@@ -700,7 +695,7 @@ def main(argv=None):
             args.exclude = []
         args.arxml_only = bool(args.arxml_only)
         print('{} {}'.format(APP_NAME, __version__))
-    # boxed so _resolve_source can create the extraction dir lazily; removed in
+    # boxed so _cli_folder_or_zip can create the extraction dir lazily; removed in
     # the finally whichever way this run exits
     zip_temp = [None]
     try:
@@ -754,7 +749,7 @@ def _run_current(ap, args, zip_temp):
         consistency.validate_checker_regex(config, args.ignore_access_port_regex)
     except (OSError, UnicodeError, ValueError) as exc:
         ap.error('consistency configuration is invalid: {}'.format(exc))
-    root, label = _resolve_source(ap, args.check_current, zip_temp)
+    root, label = _cli_folder_or_zip(ap, args.check_current, zip_temp)
     if not root.is_dir():
         ap.error('CURRENT is not a directory or readable ZIP: {}'.format(args.check_current))
     if args.auto_fix and label:
@@ -893,13 +888,13 @@ def _run(ap, args, zip_temp):
             ap.error('--check-consistency configuration is invalid: {}'.format(e))
     if wants_viewer:
         from .qtviewer import run_viewer  # deferred: PySide6 may be absent
-        old_dir = _viewer_source(ap, args.old_dir, zip_temp)
-        new_dir = _viewer_source(ap, args.new_dir, zip_temp)
+        old_dir = _viewer_path(ap, args.old_dir)
+        new_dir = _viewer_path(ap, args.new_dir)
         try:
             return run_viewer(old_dir, new_dir, exclude=args.exclude,
                               arxml_only=args.arxml_only, theme_name=args.theme,
                               user_rules=user_rules if args.rules else None,
-                              temporary_root=zip_temp[0], app_config=args._app_config)
+                              app_config=args._app_config)
         except ImportError as e:
             # a stdlib-only install (the .pyz, a locked-down box) has no Qt.
             # Say so plainly instead of dumping a traceback.
@@ -924,10 +919,10 @@ def _run(ap, args, zip_temp):
             if zipsource.is_zip(Path(arg)):
                 ap.error('--{}-rev needs a folder, not a ZIP: {}'.format(
                     'baseline' if side == 'old_dir' else 'current', arg))
-            sides.append(_git_source(ap, arg, rev, zip_temp, side))
+            sides.append(_cli_git(ap, arg, rev, zip_temp, side))
             kinds.append('git')
         else:
-            sides.append(_resolve_source(ap, arg, zip_temp))
+            sides.append(_cli_folder_or_zip(ap, arg, zip_temp))
             kinds.append('zip' if sides[-1][1] else 'folder')
     (old_root, old_zip), (new_root, new_zip) = sides
     for p, name in ((old_root, 'old_dir'), (new_root, 'new_dir')):

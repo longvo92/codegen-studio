@@ -276,7 +276,11 @@ def test_qt_zip_source_never_offers_auto_fix(codegen_layout, tmp_path):
             if path.is_file():
                 z.write(path, "P/" + path.relative_to(layout["current"]).as_posix())
     try:
-        _run(page, wait_for, settled, archive)
+        from compare_tool.sources import ZIP, OpenRequest, SourceSpec
+
+        # the window unpacks the ZIP into its scratch; the checker reads that folder
+        window.open_sources(OpenRequest(SourceSpec(ZIP, str(archive))))
+        wait_for(settled)
         assert page.check.status == "FAIL"
         assert not page.auto_fix_button.isEnabled()
         assert "temporary copy" in page.auto_fix_button.toolTip()
@@ -358,7 +362,7 @@ def test_qt_settings_change_during_a_write_does_not_break_it(codegen_layout, tmp
         page.auto_fix_button.click()
         wait_for(entered.is_set)
         # nothing that would change the source runs while it writes
-        assert not window.act_open_folder.isEnabled() and not window.act_run.isEnabled()
+        assert not window.act_open.isEnabled() and not window.act_run.isEnabled()
         # a Settings change (or any invalidation) must not delete the staged
         # Source the writer still reads
         page.invalidate_check()
@@ -366,7 +370,7 @@ def test_qt_settings_change_during_a_write_does_not_break_it(codegen_layout, tmp
         assert staged.exists()
         release.set()
         wait_for(lambda: settled() and page.check.status == "PASS")
-        assert window.act_open_folder.isEnabled()
+        assert window.act_open.isEnabled()
         assert page.undo_button.isEnabled()
         assert not staged.exists()
     finally:

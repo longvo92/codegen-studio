@@ -20,6 +20,7 @@ except ImportError:                                  # pragma: no cover
     HAVE_QT = False
 
 from compare_tool.scanner import scan
+from compare_tool.sources import FOLDER, ZIP, OpenRequest, SourceSpec
 
 FIX = Path(__file__).parent / 'fixtures'
 DEMO = FIX / 'demo'
@@ -395,8 +396,9 @@ class TestZipAsSource(unittest.TestCase):
         newz = self._zip(tmp, 'current.zip',
                          {'gen/m.c': 'void f(void)\n{\n  x = 2;\n}\n'})
         win = self._window()
-        self.assertTrue(win._use_source('old', str(oldz)))
-        self.assertTrue(win._use_source('new', str(newz)))
+        self.assertTrue(win.open_sources(OpenRequest(SourceSpec(ZIP, str(newz)),
+                                                     SourceSpec(ZIP, str(oldz)))))
+        _settle(self.app, win)
         # each side descended into the lone 'gen' wrapper and points at real files
         self.assertTrue(Path(win.old).is_dir())
         self.assertIn('m.c', [p.name for p in Path(win.old).iterdir()])
@@ -405,8 +407,6 @@ class TestZipAsSource(unittest.TestCase):
         self.assertEqual(win._new_label, 'current.zip')
         self.assertEqual(win.diff._old_label[0], 'baseline.zip')
         self.assertEqual(win.diff._new_label[0], 'current.zip')
-        win._start_scan()
-        _settle(self.app, win)
         self.assertTrue(win._raw_results)  # the compare actually ran
 
     def test_a_folder_side_clears_a_prior_zip_label(self):
@@ -417,10 +417,12 @@ class TestZipAsSource(unittest.TestCase):
         plain.mkdir()
         (plain / 'm.c').write_text('int a;\n')
         win = self._window()
-        win._use_source('old', str(z))
+        win.open_sources(OpenRequest(SourceSpec(FOLDER, str(plain)), SourceSpec(ZIP, str(z))))
+        _settle(self.app, win)
         self.assertEqual(win._old_label, 'drop.zip')
-        # picking a plain folder for the same side must drop the zip label
-        win._use_source('old', str(plain))
+        # opening a plain folder for the same side must drop the zip label
+        win.open_sources(OpenRequest(SourceSpec(FOLDER, str(plain)), SourceSpec(FOLDER, str(plain))))
+        _settle(self.app, win)
         self.assertIsNone(win._old_label)
         self.assertIsNone(win.diff._old_label)
 
@@ -1155,53 +1157,6 @@ class TestThemeSwitch(unittest.TestCase):
         self.assertEqual(diff._hit_idx, hit)
         self.assertEqual(diff._find_edit.text(), 'TorqueLimiter')
         self.assertEqual(self.win.act_next.text(), 'Thay đổi tiếp theo')
-
-
-@unittest.skipUnless(HAVE_QT, 'PySide6 not installed')
-class TestFolderPickerStartDir(unittest.TestCase):
-    """Browsing one side opens beside the other -- old/ and new/ are siblings,
-    so the folder you are about to pick is right where the other side lives."""
-
-    def setUp(self):
-        from compare_tool.qtviewer.pickers import FolderPicker
-        _app()
-        self.tmp = tempfile.TemporaryDirectory()
-        base = Path(self.tmp.name)
-        self.parent_dir = base / 'funcdemo'
-        self.old = self.parent_dir / 'old'
-        self.new = self.parent_dir / 'new'
-        self.old.mkdir(parents=True)
-        self.new.mkdir()
-        self.FolderPicker = FolderPicker
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def test_empty_side_starts_in_the_other_sides_parent(self):
-        # BASELINE set, CURRENT empty -> browsing CURRENT opens in the parent
-        # that holds both old/ and new/
-        dlg = self.FolderPicker(None, old=str(self.old), new=None)
-        self.assertEqual(dlg._start_dir(dlg.new_row), str(self.parent_dir))
-
-    def test_it_is_symmetric(self):
-        # CURRENT set, BASELINE empty -> same, from the other direction
-        dlg = self.FolderPicker(None, old=None, new=str(self.new))
-        self.assertEqual(dlg._start_dir(dlg.old_row), str(self.parent_dir))
-
-    def test_a_side_with_its_own_path_stays_there(self):
-        dlg = self.FolderPicker(None, old=str(self.old), new=str(self.new))
-        self.assertEqual(dlg._start_dir(dlg.old_row), str(self.old))
-
-    def test_a_zip_side_starts_in_the_zips_folder(self):
-        # a side may hold a .zip; browsing the other opens where the zip lives
-        zip_path = self.parent_dir / 'artifact.zip'
-        zip_path.write_bytes(b'')
-        dlg = self.FolderPicker(None, old=str(zip_path), new=None)
-        self.assertEqual(dlg._start_dir(dlg.new_row), str(self.parent_dir))
-
-    def test_both_empty_is_blank(self):
-        dlg = self.FolderPicker(None, old=None, new=None)
-        self.assertEqual(dlg._start_dir(dlg.old_row), '')
 
 
 @unittest.skipUnless(HAVE_QT, 'PySide6 not installed')

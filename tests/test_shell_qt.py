@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import tempfile
 import time
 import unittest
@@ -121,15 +120,36 @@ class TestWindowState(unittest.TestCase):
             {'kind': 'folder', 'path': str(folder)}]}), encoding='utf-8')
         self.assertEqual(WindowState(path).recent, [{'kind': 'folder', 'path': str(folder)}])
 
-    def test_tool_geometry_round_trips_and_bad_tools_reset_the_state(self):
+    def test_a_5_0_0_state_file_loads_unchanged_and_tools_are_dropped_on_save(self):
         path = self.dir / STATE_FILE
+        good = folders_entry(self.dir / 'a', self.dir / 'b')
+        path.write_text(json.dumps({
+            'version': 1, 'geometry': 'AQID', 'recent': [good],
+            'tools': {'arxml_handler': 'AA=='}, 'layouts': {'check': 'BAUG'}}), encoding='utf-8')
         state = WindowState(path)
-        state.tools['arxml_handler'] = b'\x00tool'
+        self.assertEqual((state.error, state.recent, state.geometry), ('', [good], b''))
+        self.assertEqual(state.layouts, {'check': b''})
         self.assertTrue(state.save())
-        self.assertEqual(WindowState(path).tools, {'arxml_handler': b'\x00tool'})
-        path.write_text(json.dumps({'version': 1, 'tools': ['x']}), encoding='utf-8')
-        broken = WindowState(path)
-        self.assertEqual((broken.tools, broken.error != ''), ({}, True))
+        saved = json.loads(path.read_text(encoding='utf-8'))
+        self.assertNotIn('tools', saved)
+        self.assertEqual(WindowState(path).layouts, {'check': b''})
+
+    def test_a_revision_against_a_folder_has_a_recent_entry_with_a_working_tree_side(self):
+        from compare_tool.qtviewer.shell import entry_to_request, request_to_entry
+        from compare_tool.sources import FOLDER, GIT, OpenRequest, SourceSpec
+        folder, sha = str(self.dir / 'gen'), 'a' * 40
+        swapped = OpenRequest(SourceSpec(GIT, folder, sha), SourceSpec(FOLDER, folder))
+        entry = request_to_entry(swapped)
+        self.assertEqual(entry, git_entry(folder, None, sha))
+        self.assertEqual(entry_to_request(entry), swapped)
+        normal = OpenRequest(SourceSpec(FOLDER, folder), SourceSpec(GIT, folder, sha))
+        self.assertEqual(entry_to_request(request_to_entry(normal)), normal)
+        both_none = {'kind': 'git', 'folder': folder, 'baseline': None, 'current': None}
+        path = self.dir / STATE_FILE
+        path.write_text(json.dumps({'version': 1, 'recent': [both_none, entry]}), encoding='utf-8')
+        self.assertEqual(WindowState(path).recent, [entry])
+        with self.assertRaises(ValueError):
+            request_to_entry(OpenRequest(SourceSpec(GIT, folder, sha)))
 
     def test_invalid_entries_are_dropped_valid_ones_kept(self):
         path = self.dir / STATE_FILE
@@ -188,8 +208,7 @@ class TestShellWindow(unittest.TestCase):
         self.assertEqual([m.title() for m in (file_, view, settings, help_)],
                          ['File', 'View', 'Settings', 'Help'])
         self.assertEqual([a for a in file_.actions() if not a.isSeparator() and not a.menu()],
-                         [win.act_open_folder, win.act_open_zip, win.act_open, win.act_git,
-                          win.act_export, win.act_quit])
+                         [win.act_open, win.act_git, win.act_export, win.act_quit])
         self.assertIs(next(a for a in file_.actions() if a.menu()).menu(), win.recent_menu)
         self.assertEqual([a for a in view.actions() if not a.isSeparator()],
                          [win.act_view_check, win.act_view_compare,
@@ -296,18 +315,27 @@ class TestShellWindow(unittest.TestCase):
         self.assertEqual(second.window_state.recent, [])
         self.assertFalse(second.act_clear_recent.isEnabled())
 
-    def test_temporary_sources_are_not_remembered(self):
-        scratch = Path(self.tmp.name) / 'unpacked'
+    def test_zip_sources_are_remembered_by_their_own_paths(self):
+        import zipfile
+        archives = []
         for side in ('old', 'new'):
-            shutil.copytree(DEMO / side, scratch / side)
-        win = self.window(str(scratch / 'old'), str(scratch / 'new'), temporary_root=str(scratch))
+            archive = Path(self.tmp.name) / (side + '.zip')
+            with zipfile.ZipFile(archive, 'w') as out:
+                for file in (DEMO / side).rglob('*'):
+                    if file.is_file():
+                        out.write(file, file.relative_to(DEMO / side).as_posix())
+            archives.append(str(archive))
+        win = self.window(*archives)
         _settle(self.app, win)
-        self.assertEqual(win.window_state.recent, [])
+        # the entry names the ZIP files, never the unpacked copies under the scratch folder
+        self.assertEqual(win.window_state.recent, [folders_entry(*archives)])
+        self.assertEqual((win._old_label, win._new_label), ('old.zip', 'new.zip'))
+        self.assertTrue(win._temporary_source(win.new))
 
     def test_recent_entries_wait_while_a_task_runs(self):
         win = self.window()
         win.window_state.add_recent(folders_entry(str(DEMO / 'old'), str(DEMO / 'new')))
-        win._git_worker = object()
+        win._open_worker = object()
         try:
             win._fill_recent_menu()
             entry = next(a for a in win.recent_menu.actions() if a.toolTip())
@@ -316,7 +344,7 @@ class TestShellWindow(unittest.TestCase):
                 win._open_recent(win.window_state.recent[0])
             scan.assert_not_called()
         finally:
-            win._git_worker = None
+            win._open_worker = None
 
     def test_quit_saves_geometry_through_the_normal_close(self):
         win = self.window()
