@@ -37,13 +37,16 @@ _WORD_RE = re.compile(r'\w')
 # report (see mute_rows). Comments get
 # their own mode for the same reason they get their own file verdict: banner
 # churn reads very differently from a renamed identifier. kind = the
-# underlying hunk kind ('equal' for ctx rows, otherwise straight from the hunk).
-Row = namedtuple('Row', 'old_no old_txt new_no new_txt mode kind')
+# underlying hunk kind ('equal' for ctx rows, otherwise straight from the hunk);
+# rule = the user rule's name on a 'custom' row, else None.
+Row = namedtuple('Row', 'old_no old_txt new_no new_txt mode kind rule', defaults=(None,))
 
-# the only row modes a caller may mute. 'real' and 'moved' are absent by
-# construction: a UI toggle must never be able to play down a change the
-# reviewer has not seen.
-FOLDABLE_MODES = ('comment', 'minor')
+# The categories a caller may mute: 'comment' (Comment), 'minor' (Unimportant:
+# the built-in generator noise) and 'rule:<name>' (one custom rule each).
+# 'real' and 'moved' are absent by construction: a UI toggle must never be able
+# to play down a change the reviewer has not seen.
+FOLDABLE_CATEGORIES = ('comment', 'minor')
+RULE_PREFIX = 'rule:'
 
 # what a muted row's mode becomes. Its `kind` is left alone, so the row still
 # says WHY it was played down (uuid, comment, rename, …).
@@ -166,14 +169,42 @@ def mode_of(kind):
     return 'minor'
 
 
-def mute_rows(rows, modes):
+def is_foldable(category):
+    """True for a category a caller may mute (see :data:`FOLDABLE_CATEGORIES`)."""
+    return category in FOLDABLE_CATEGORIES or (
+        category.startswith(RULE_PREFIX) and len(category) > len(RULE_PREFIX))
+
+
+def hunk_category(hunk):
+    """Hunk -> the category a reviewer toggles: ``real``, ``moved``,
+    ``comment``, ``minor`` (built-in noise) or ``rule:<name>`` (a custom rule,
+    which Unimportant never mutes)."""
+    kind = hunk['kind']
+    if kind == 'custom':
+        return RULE_PREFIX + (hunk.get('rule') or '')
+    return mode_of(kind)
+
+
+def hunk_label(hunk):
+    """What a hunk is called in a report or a tooltip: its kind, or the rule's
+    own name for a custom one."""
+    return (hunk.get('rule') or 'custom') if hunk['kind'] == 'custom' else hunk['kind']
+
+
+def _row_category(row):
+    return RULE_PREFIX + (row.rule or '') if row.kind == 'custom' else row.mode
+
+
+def mute_rows(rows, categories):
     """Play noise rows DOWN instead of taking them away.
 
-    ``modes`` names the paint modes to mute (see :data:`FOLDABLE_MODES`; any
-    other mode passed in is ignored, so `real` and `moved` can never be muted
-    by a caller's mistake). Each matching row keeps its line numbers and its
-    text and comes back with mode :data:`MUTED`; the renderer paints it in a
-    flat grey with no diff colour, so it reads as "still here, does not count".
+    ``categories`` names what to mute (see :data:`FOLDABLE_CATEGORIES` and
+    ``rule:<name>``; anything else passed in is ignored, so `real` and `moved`
+    can never be muted by a caller's mistake). A custom row is muted only by
+    its own ``rule:<name>``, never by ``minor``. Each matching row keeps its
+    line numbers and its text and comes back with mode :data:`MUTED`; the
+    renderer paints it in a flat grey with no diff colour, so it reads as
+    "still here, does not count".
 
     Collapsing those runs into a ``⋯ N lines hidden`` placeholder is what this
     used to do, and it cost the reviewer the one thing a side-by-side view is
@@ -186,10 +217,61 @@ def mute_rows(rows, modes):
     Returns a new list; the input is untouched, so the modes can be toggled
     back and forth off one alignment.
     """
-    modes = tuple(m for m in modes if m in FOLDABLE_MODES)
-    if not modes:
+    muted = frozenset(c for c in categories if is_foldable(c))
+    if not muted:
         return list(rows)
-    return [r._replace(mode=MUTED) if r.mode in modes else r for r in rows]
+    return [r._replace(mode=MUTED) if _row_category(r) in muted else r for r in rows]
+
+
+def stop_indexes(hunks, starts, categories=()):
+    """Row indexes F7/F8 stop on: the first row of every hunk whose category
+    is not muted (``starts`` from :func:`hunk_row_starts`). A hunk the reviewer
+    folded away is never a stop."""
+    muted = frozenset(c for c in categories if is_foldable(c))
+    return sorted(starts[i] for i, h in enumerate(hunks)
+                  if i < len(starts) and hunk_category(h) not in muted)
+
+
+_NOISE_STATUS_CATEGORY = {'comment-only': 'comment', 'ignorable-only': 'minor'}
+
+
+def has_visible_change(result, categories=()):
+    """True when a file still has something to read with ``categories``
+    muted. Real, added, deleted and error results always do; a noise file does
+    while any hunk is outside the muted categories. A noise file without hunks
+    (only line endings differ) falls back to its status category."""
+    status = result['status']
+    if status in ('real-change', 'added', 'deleted', 'error'):
+        return True
+    if status not in _NOISE_STATUS_CATEGORY:
+        return False
+    muted = frozenset(c for c in categories if is_foldable(c))
+    hunks = result.get('hunks') or []
+    if not hunks:
+        return _NOISE_STATUS_CATEGORY[status] not in muted
+    return any(hunk_category(h) not in muted for h in hunks)
+
+
+RuleTally = namedtuple('RuleTally', 'rule hunks files')
+
+
+def rule_tally(results):
+    """Custom-rule usage over a scan: one :class:`RuleTally` per rule, ordered
+    by first sight walking the files in sorted path order, so the report, the
+    terminal and the viewer list them the same way. Counts hunks and files."""
+    tally = {}
+    for rel in sorted(results):
+        seen = set()
+        for hunk in results[rel].get('hunks') or []:
+            if hunk['kind'] != 'custom' or not hunk.get('rule'):
+                continue
+            name = hunk['rule']
+            entry = tally.setdefault(name, [0, 0])
+            entry[0] += 1
+            if name not in seen:
+                seen.add(name)
+                entry[1] += 1
+    return [RuleTally(name, hunks, files) for name, (hunks, files) in tally.items()]
 
 
 def hunk_row_starts(hunks):
@@ -238,7 +320,7 @@ def aligned_rows(old_lines, new_lines, hunks):
         for k in range(span):
             o_no, o_txt = (i1 + k + 1, old_lines[i1 + k]) if i1 + k < i2 else (None, None)
             n_no, n_txt = (j1 + k + 1, new_lines[j1 + k]) if j1 + k < j2 else (None, None)
-            rows.append(Row(o_no, o_txt, n_no, n_txt, mode, h['kind']))
+            rows.append(Row(o_no, o_txt, n_no, n_txt, mode, h['kind'], h.get('rule')))
         oi, nj = i2, j2
     # trailing equal region (old[oi:] aligns 1-1 with new[nj:])
     for k in range(len(old_lines) - oi):

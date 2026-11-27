@@ -26,13 +26,14 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog,
                                QTreeWidgetItemIterator,
                                QVBoxLayout, QWidget)
 
-from .. import APP_NAME, filepair, sources, theme, zipsource
+from .. import APP_NAME, filepair, sources, theme, userrules, zipsource
 from .. import config as app_config_module
 from ..diff_engine import RULES
 from ..messages import Message
 from ..main import default_report_name
 from ..report import write_report
 from ..scanner import summarize
+from ..view_model import has_visible_change, rule_tally
 from .codecheck import CodeCheckPage
 from .dialogs import show_about, show_release_notes, show_user_guide
 from .diffpane import DiffPane
@@ -93,8 +94,8 @@ def _arxml_include():
 
 class MainWindow(AppShell):
     def __init__(self, old=None, new=None, exclude=None, arxml_only=None,
-                 theme_name=None, user_rules=None, *, settings=None,
-                 app_config=None):
+                 theme_name=None, project_rules=None, *, rules_warnings=(),
+                 settings=None, app_config=None):
         super().__init__()
         self._settings_error = ''
         try:
@@ -123,12 +124,12 @@ class MainWindow(AppShell):
             compare['exclude'] = list(exclude)
         if arxml_only is not None:
             compare['arxml_only'] = arxml_only
-        if user_rules is not None:
-            compare['custom_rules'] = [
-                {'name': rule.name, 'pattern': rule.regex.pattern,
-                 'replacement': rule.replacement,
-                 'extensions': sorted(rule.exts) if rule.exts is not None else None}
-                for rule in user_rules]
+        # the --rules layer of this launch; never written into self._config,
+        # so a Settings Save cannot copy a project's rules into settings.yaml
+        self._project_rules = project_rules
+        self._project_warnings = tuple(rules_warnings)
+        self._rules_notice = ''
+        self._notice_message = None   # the banner message that is the rules notice
         self._apply_compare_config()
         self._raw_results = {}  # verdicts straight from the scan
         self.results = {}       # ... after the current compare rules
@@ -268,6 +269,7 @@ class MainWindow(AppShell):
             self._banner_message = 'Settings could not be loaded: ' + self._settings_error
             self.banner.setText(self._banner_message)
             self.banner.show()
+        self._show_rules_notice()
 
         self._build_toolbar(tree_box)
         self._build_menus()
@@ -275,7 +277,8 @@ class MainWindow(AppShell):
         self.views.currentChanged.connect(self._switch_workspace)
         self._switch_workspace(CHECK_VIEW)
         self._style_widgets()
-        self.diff.set_muted_modes([self._MUTE_MODE[s] for s in self._muted_statuses()])
+        self.diff.set_muted_categories(self._muted_categories())
+        self._rebuild_rules_menu()
 
         if old and new:
             self.open_sources(sources.OpenRequest(self._launch_spec(new), self._launch_spec(old)))
@@ -407,7 +410,34 @@ class MainWindow(AppShell):
         self.exclude = tuple(compare['exclude'])
         self.arxml_only = compare['arxml_only']
         self.include = _arxml_include() if self.arxml_only else ()
-        self.user_rules = app_config_module.compile_rules(self._config)
+        # personal settings first, then the project file of this launch
+        layers = [app_config_module.settings_layer(self._config)]
+        if self._project_rules is not None:
+            layers.append(self._project_rules)
+        self.user_rules, conflicts = userrules.compile_layers(layers)
+        self._rules_notice = '\n'.join(self._project_warnings + tuple(conflicts))
+
+    def _show_rules_notice(self):
+        """Show the custom-rule warnings in the banner unless something louder
+        (a failed scan, an unreadable settings file) holds it; hide the notice
+        again once it no longer applies."""
+        holds = self._notice_message is not None and self._banner_message is self._notice_message
+        if self._banner_message and not holds:
+            return
+        if self._rules_notice:
+            self._notice_message = Message('Custom rules: {}', self._rules_notice)
+            self._banner_message = self._notice_message
+            self.banner.setText(self._text(self._banner_message))
+            self.banner.setVisible(True)
+        elif holds:
+            self._clear_banner()
+
+    def _clear_banner(self):
+        """Drop the message of the comparison that is gone; the rules notice
+        belongs to the launch and the settings, so it comes back."""
+        self.banner.setVisible(False)
+        self._banner_message = ''
+        self._show_rules_notice()
 
     def _show_settings(self, page=None, *_checked):
         # the dialog edits a draft that holds what the window shows right now
@@ -416,7 +446,8 @@ class MainWindow(AppShell):
         shown = self._prefs._replace(theme=self._theme)
         draft['appearance'].update(language=shown.language, theme=shown.theme)
         draft['display'].update(comment=shown.comment, unimportant=shown.unimportant,
-                                hide_identical=shown.hide_identical)
+                                hide_identical=shown.hide_identical,
+                                muted_rules=list(shown.muted_rules))
         # options the dialog has no field for come from the file, not from the
         # settings in use: a launch override (--arxml-only, --max-diff-lines...)
         # must not be written back by an unrelated Save
@@ -427,7 +458,7 @@ class MainWindow(AppShell):
         draft['report'] = deepcopy(stored['report'])
         draft['compare'].update(arxml_only=stored['compare']['arxml_only'],
                                 check_consistency=stored['compare']['check_consistency'])
-        dialog = SettingsDialog(self, draft, self._text)
+        dialog = SettingsDialog(self, draft, self._text, project_layer=self._project_rules)
         if page:
             dialog.show_page(page)
         try:
@@ -453,8 +484,7 @@ class MainWindow(AppShell):
                         check_consistency=previous['compare']['check_consistency'])
                 updated = self._config
                 if self._settings_error:
-                    self._banner_message = ''
-                    self.banner.hide()
+                    self._clear_banner()
                 self._settings_error = ''
                 self._apply_preferences(dialog.preferences())
                 if previous['code_check'] != updated['code_check']:
@@ -471,6 +501,8 @@ class MainWindow(AppShell):
                     self.act_export.setEnabled(False)
                     self._set_state('error', 'STALE — run again')
                 self._apply_compare_config()
+                self._show_rules_notice()
+                self._rebuild_rules_menu()
         finally:
             dialog.deleteLater()
 
@@ -488,7 +520,8 @@ class MainWindow(AppShell):
             self.diff.retranslate()
             self._update_tree_labels()
         self._set_theme(prefs.theme)
-        if before.comment != prefs.comment or before.unimportant != prefs.unimportant:
+        if (before.comment != prefs.comment or before.unimportant != prefs.unimportant
+                or before.muted_rules != prefs.muted_rules):
             self._update_compare_visibility()
         if before.hide_identical != prefs.hide_identical:
             self._refresh_tree_keep_selection()
@@ -768,6 +801,17 @@ class MainWindow(AppShell):
         tree_box.layout().addWidget(self.compare_toolbar)
         self.compare_toolbar.addAction(self.show_comment)
         self.compare_toolbar.addAction(self.show_unimportant)
+        # one menu for the custom rules: each rule is its own category, so the
+        # reviewer can fold one team's churn without touching Unimportant
+        self.rules_button = QToolButton()
+        self.rules_button.setPopupMode(QToolButton.InstantPopup)
+        self.rules_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.rules_button.setMenu(QMenu(self.rules_button))
+        self._text.bind(self.rules_button.setText, 'Custom rules')
+        self._text.bind(self.rules_button.setToolTip,
+                        'Mute the differences one custom rule explains, and skip them in F7/F8.')
+        self._rules_action = self.compare_toolbar.addWidget(self.rules_button)
+        self._rules_action.setVisible(False)
         self._source_actions = (self.act_open, self.act_git,
                                 self.show_comment, self.show_unimportant)
 
@@ -792,8 +836,34 @@ class MainWindow(AppShell):
     def _update_compare_visibility(self):
         self.show_comment.setChecked(self._prefs.comment)
         self.show_unimportant.setChecked(self._prefs.unimportant)
-        self.diff.set_muted_modes([self._MUTE_MODE[s] for s in self._muted_statuses()])
+        self.diff.set_muted_categories(self._muted_categories())
+        self._rebuild_rules_menu()
         self.diff.repaint_file()
+
+    def _rebuild_rules_menu(self):
+        """One checkable entry per compiled rule, in compile order: ticked =
+        shown. Hidden altogether while no rule is in force."""
+        menu = self.rules_button.menu()
+        menu.clear()
+        self._rules_action.setVisible(bool(self.user_rules))
+        hunks = {t.rule: t.hunks for t in rule_tally(self._raw_results)}
+        muted = set(self._prefs.muted_rules)
+        for rule in self.user_rules:
+            action = menu.addAction('{} ({})'.format(rule.name, hunks.get(rule.name, 0)))
+            action.setCheckable(True)
+            action.setChecked(rule.name not in muted)
+            action.setToolTip('{}: {} \u2014 {}'.format(rule.format, ', '.join(rule.masks), rule.type))
+            action.toggled.connect(partial(self._change_rule_visibility, rule.name))
+
+    def _change_rule_visibility(self, name, shown):
+        muted = set(self._prefs.muted_rules)
+        muted.discard(name) if shown else muted.add(name)
+        self._prefs = self._prefs._replace(muted_rules=tuple(sorted(muted)))
+        self.diff.set_muted_categories(self._muted_categories())
+        self.diff.repaint_file()
+        if not self._settings.save_section('display', {'muted_rules': list(self._prefs.muted_rules)}):
+            self.statusBar().showMessage(
+                self._text('Settings could not be saved for the next launch.'), 5000)
 
     @staticmethod
     def _nav_button(action):
@@ -1080,8 +1150,7 @@ class MainWindow(AppShell):
         self.counts_label.clear()
         self.act_export.setEnabled(False)
         # a "rescan" banner belongs to the comparison that is gone
-        self.banner.setVisible(False)
-        self._banner_message = ''
+        self._clear_banner()
         self._set_state('idle', 'Ready')
         base_spec = request.baseline
         self._old_label, old_shown, old_tip = (self._source_label(base_spec, baseline, request.current)
@@ -1122,16 +1191,18 @@ class MainWindow(AppShell):
 
     # Switching a category off keeps its lines as context with a gutter marker.
     # The minimap and F7/F8 skip its hunks. The tree still shows the raw verdict.
-    _MUTE_MODE = {'comment-only': 'comment', 'ignorable-only': 'minor'}
 
-    def _muted_statuses(self):
-        """Verdicts whose lines the reviewer has switched off. They are played
-        down in the panes, never re-judged."""
+    def _muted_categories(self):
+        """The hunk categories the reviewer has switched off (see
+        ``view_model.hunk_category``): played down in the panes, never
+        re-judged. Unimportant covers the built-in noise only; each custom rule
+        is its own ``rule:<name>``."""
         muted = []
         if not self._prefs.comment:
-            muted.append('comment-only')
+            muted.append('comment')
         if not self._prefs.unimportant:
-            muted.append('ignorable-only')
+            muted.append('minor')
+        muted.extend('rule:' + name for name in self._prefs.muted_rules)
         return tuple(muted)
 
     def _start_scan(self, *, compare_name=None, check=True):
@@ -1142,8 +1213,7 @@ class MainWindow(AppShell):
             self.code_check.set_source(self.new, display=self._current_display)
         if self.worker and self.worker.isRunning():
             return
-        self.banner.setVisible(False)
-        self._banner_message = ''
+        self._clear_banner()
         self.tree.clear()
         self.summary.set_results({})
         self.diff.clear()
@@ -1190,6 +1260,7 @@ class MainWindow(AppShell):
         # the rollup reports the scan itself, never the folded view: a hidden
         # category must not make the model look untouched
         self.summary.set_results(results)
+        self._rebuild_rules_menu()
         self.progress.setRange(0, 1)
         self.progress.setValue(1)
         self.progress.setVisible(False)
@@ -1213,9 +1284,8 @@ class MainWindow(AppShell):
         if not self._raw_results:
             return
         keep = self._selected_rel()
-        muted = self._muted_statuses()
         self.results = dict(self._raw_results)
-        self.diff.set_muted_modes([self._MUTE_MODE[s] for s in muted])
+        self.diff.set_muted_categories(self._muted_categories())
         self._refresh_tree()
         self._reselect(keep)  # keep the reviewer on the file they were reading
         if self._autoselect:
@@ -1235,13 +1305,16 @@ class MainWindow(AppShell):
         if not self.results:
             return
         counts = summarize(self.results) if counts is None else counts
-        self.counts_label.setText(' · '.join(
-            '{} {}'.format(counts[key], self._text(label))
-            for key, label in (
-                ('real-change', 'Modified'), ('comment-only', 'Comment'),
-                ('ignorable-only', 'Unimportant'), ('added', 'Added'),
-                ('deleted', 'Deleted'), ('identical', 'Identical'),
-                ('error', 'Error' if counts['error'] == 1 else 'Errors'))))
+        parts = ['{} {}'.format(counts[key], self._text(label))
+                 for key, label in (
+                     ('real-change', 'Modified'), ('comment-only', 'Comment'),
+                     ('ignorable-only', 'Unimportant'), ('added', 'Added'),
+                     ('deleted', 'Deleted'), ('identical', 'Identical'),
+                     ('error', 'Error' if counts['error'] == 1 else 'Errors'))]
+        notes = sum(len(r.get('rule_skips', ())) for r in self.results.values())
+        if notes:
+            parts.append(self._text('{} custom rule note(s)', notes))
+        self.counts_label.setText(' · '.join(parts))
 
     def _on_fail(self, msg):
         self.progress.setVisible(False)
@@ -1406,9 +1479,9 @@ class MainWindow(AppShell):
     # once the current file runs out of changes.
     #
     # comment-only / ignorable-only are noise verdicts, but they are walkable
-    # while their checkbox is ticked, so a reviewer can step through
-    # everything. _is_nav drops them again the moment the box is unticked:
-    # those rows are off the minimap, so there is nothing in such a
+    # while one of their categories is shown, so a reviewer can step through
+    # everything. _is_nav drops a file again once every category in it is
+    # muted: those rows are off the minimap, so there is nothing in such a
     # file for F7/F8 to stop on, and stepping into it would dead-end.
     _NAV_STATUS = ('error', 'real-change', 'added', 'deleted',
                    'comment-only', 'ignorable-only')
@@ -1437,10 +1510,9 @@ class MainWindow(AppShell):
         r = self.results.get(rel)
         if not r:
             return False
-        # An ignored category has no stops left in it.
-        if r['status'] in self._muted_statuses():
-            return False
-        return r['status'] in self._NAV_STATUS
+        # a file whose every category is muted has no stops left in it
+        return r['status'] in self._NAV_STATUS and has_visible_change(
+            r, self._muted_categories())
 
     def _select_first_change(self):
         """Open the first file a reviewer would have to read. Called once per
@@ -1634,15 +1706,16 @@ def _taskbar_identity():
 
 
 def run_viewer(old=None, new=None, exclude=None, arxml_only=None,
-               theme_name=None, user_rules=None, *, app_config=None):
+               theme_name=None, project_rules=None, *, rules_warnings=(),
+               app_config=None):
     app = QApplication.instance()
     owns = app is None
     if owns:
         _taskbar_identity()
         app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
-    win = MainWindow(old, new, exclude, arxml_only, theme_name, user_rules,
-                     app_config=app_config)
+    win = MainWindow(old, new, exclude, arxml_only, theme_name, project_rules,
+                     rules_warnings=rules_warnings, app_config=app_config)
     app.setWindowIcon(app_icon())
     win.show()
     return app.exec() if owns else 0

@@ -7,7 +7,8 @@ pairs together. Ignorable hunks are labeled using the normalization rules.
 
 Hunk dict: {kind, old_range: [i1, i2), new_range: [j1, j2)}  (0-based lines)
 kind in {real, moved, comment, rename, uuid,
-         timestamp, sw-version, description, whitespace, mixed}
+         timestamp, sw-version, description, whitespace, custom, mixed}
+A 'custom' hunk also carries 'rule': the name of the user rule that explains it.
 
 Moved blocks: a pure-delete hunk whose non-blank shadow content reappears
 verbatim as exactly one pure-insert hunk (and vice versa) is labeled 'moved'
@@ -16,6 +17,8 @@ in the other file). Fail-safe: ambiguous or partial matches stay 'real', and
 a moved-only file still counts as real-change (statement reordering can be a
 semantic change).
 """
+
+from functools import partial
 
 from . import a2l_rules, arxml_rules, c_rules, langspec, linediff, userrules
 
@@ -222,6 +225,7 @@ def _merge_adjacent(hunks):
     for h in hunks:
         if (merged
                 and merged[-1]['kind'] == h['kind']
+                and merged[-1].get('rule') == h.get('rule')
                 and merged[-1].get('moved_to') == h.get('moved_to')
                 and merged[-1].get('moved_from') == h.get('moved_from')
                 and merged[-1]['old_range'][1] == h['old_range'][0]
@@ -260,43 +264,59 @@ def _slices_equal(h, old_variant_lines, new_variant_lines):
     return _nonblank(old_variant_lines[i1:i2]) == _nonblank(new_variant_lines[j1:j2])
 
 
-def _build_variants(old_text, new_text, ruleset, rename_map, ext='', user_rules=()):
-    """Ordered list of (kind, old_variant_lines, new_variant_lines) used to
-    label ignorable hunks. Each variant applies ONE rule (plus whitespace
-    collapse, which alone is the weakest rule and is tested first).
+def _shadow(text, ruleset):
+    """The text the verdict is decided on: comments, generator noise and
+    whitespace removed for this ruleset. Keeps the raw line count."""
+    if ruleset == 'c':
+        return c_rules.c_shadow(text)
+    if ruleset == 'arxml':
+        return arxml_rules.arxml_shadow(text)
+    if ruleset == 'a2l':
+        return a2l_rules.a2l_shadow(text)
+    if ruleset in _GENERIC_COMMENT_RULES:
+        return langspec.shadow(text, langspec.SPECS[ruleset])
+    return c_rules.collapse_ws(text)
 
-    User rules (from ``--rules``) become variants too, tried LAST so a built-in
-    kind wins the label when both explain a hunk. A hunk only a user rule
-    explains is labelled with that rule's name and is ignorable-only, never
-    comment-only -- comment is a built-in category with its own report rules."""
+
+def _build_variants(old_text, new_text, ruleset, rename_map, path='', user_rules=()):
+    """Ordered list of (kind, rule, old_variant_lines, new_variant_lines) used
+    to label ignorable hunks. Each variant applies ONE rule (plus whitespace
+    collapse, which alone is the weakest rule and is tested first). ``rule``
+    is None except for user rules.
+
+    User rules become variants too, tried LAST so a built-in kind wins the
+    label when both explain a hunk. A hunk only one user rule explains is kind
+    ``custom`` with that rule's name and is ignorable-only, never comment-only
+    -- comment is a built-in category with its own report rules. Variants use
+    the same engine (and guards) as the verdict's shadow."""
     def cw(text):
         return langspec.normalize_ws(text, langspec.SPECS.get(ruleset,
                                                              langspec.SPECS['c']))
-    variants = [('whitespace', _lines(cw(old_text)), _lines(cw(new_text)))]
+    variants = [('whitespace', None, _lines(cw(old_text)), _lines(cw(new_text)))]
     if ruleset == 'c':
         old_nc = c_rules.strip_c_comments(old_text)
         new_nc = c_rules.strip_c_comments(new_text)
-        variants.append(('comment', _lines(cw(old_nc)), _lines(cw(new_nc))))
+        variants.append(('comment', None, _lines(cw(old_nc)), _lines(cw(new_nc))))
         if rename_map:
             old_rn = c_rules.apply_rename_map(old_nc, rename_map)
-            variants.append(('rename', _lines(cw(old_rn)), _lines(cw(new_nc))))
+            variants.append(('rename', None, _lines(cw(old_rn)), _lines(cw(new_nc))))
     elif ruleset == 'arxml':
-        variants.append(('comment',
+        variants.append(('comment', None,
                          _lines(cw(arxml_rules.strip_xml_comments(old_text))),
                          _lines(cw(arxml_rules.strip_xml_comments(new_text)))))
-        variants.append(('uuid',
+        variants.append(('uuid', None,
                          _lines(cw(arxml_rules.strip_uuids(old_text))),
                          _lines(cw(arxml_rules.strip_uuids(new_text)))))
-        variants.append(('timestamp',
+        variants.append(('timestamp', None,
                          _lines(cw(arxml_rules.strip_dates(arxml_rules.strip_admin_data(old_text)))),
                          _lines(cw(arxml_rules.strip_dates(arxml_rules.strip_admin_data(new_text))))))
-        variants.append(('sw-version',
+        variants.append(('sw-version', None,
                          _lines(cw(arxml_rules.strip_sw_version(old_text))),
                          _lines(cw(arxml_rules.strip_sw_version(new_text)))))
         # 'description', not 'comment': the report hides comment rows outright,
         # and a reworded DESC is authored text somebody may still want to see.
         # As an ignorable kind it greys behind the Unimportant badge instead.
-        variants.append(('description',
+        variants.append(('description', None,
                          _lines(cw(arxml_rules.strip_descriptions(old_text))),
                          _lines(cw(arxml_rules.strip_descriptions(new_text)))))
     elif ruleset == 'a2l':
@@ -305,7 +325,7 @@ def _build_variants(old_text, new_text, ruleset, rename_map, ext='', user_rules=
         # (calibration names are the payload, a renamed characteristic IS
         # a real change). a2l_shadow == strip + collapse_ws, same as the
         # shadow compare_pair builds, keeping variant and shadow in sync.
-        variants.append(('comment',
+        variants.append(('comment', None,
                          _lines(a2l_rules.a2l_shadow(old_text)),
                          _lines(a2l_rules.a2l_shadow(new_text))))
     elif ruleset in _GENERIC_COMMENT_RULES:
@@ -313,33 +333,34 @@ def _build_variants(old_text, new_text, ruleset, rename_map, ext='', user_rules=
         # only label. strip_comments here == the strip inside langspec.shadow
         # the pass-2 diff runs on, so variant and shadow stay in sync.
         spec = langspec.SPECS[ruleset]
-        variants.append(('comment',
+        variants.append(('comment', None,
                          _lines(langspec.shadow(old_text, spec)),
                          _lines(langspec.shadow(new_text, spec))))
     # user rules last: a hunk a built-in kind already explains keeps that kind
+    shadow = partial(_shadow, ruleset=ruleset)
     for r in user_rules:
-        if r.applies_to(ext):
-            variants.append((r.name,
-                             _lines(cw(userrules.apply(old_text, ext, [r]))),
-                             _lines(cw(userrules.apply(new_text, ext, [r])))))
+        if r.applies_to(path):
+            variants.append(('custom', r,
+                             userrules.variant_lines(old_text, path, r, shadow, cw),
+                             userrules.variant_lines(new_text, path, r, shadow, cw)))
     return variants
 
 
 def compare_pair(old_text, new_text, path, user_rules=()):
     """Compare two file contents. Returns dict:
-    {status, hunks, renames, notes}
+    {status, hunks, renames, notes} (+ rule_skips when a user rule was skipped)
     status in {identical, comment-only, ignorable-only, real-change}
 
-    ``user_rules`` are extra noise patterns from a ``--rules`` file
-    (:mod:`compare_tool.userrules`). They run ON TOP of the built-in Embedded
-    Coder rules -- an empty tuple, the default, leaves every existing verdict
-    exactly as it was."""
+    ``user_rules`` are compiled noise rules (:mod:`compare_tool.userrules`).
+    They run ON TOP of the built-in Embedded Coder rules -- an empty tuple, the
+    default, leaves every existing verdict exactly as it was. A rule a guard
+    skipped for one side is listed in ``rule_skips`` ({rule, side, reason},
+    BASELINE first) and in ``notes``; it never changes the verdict."""
     result = {'status': 'identical', 'hunks': [], 'renames': {}, 'notes': []}
     if old_text == new_text:
         return result
 
     ruleset = ruleset_for(path)
-    ext = _ext_of(path)
     old_lines = _lines(old_text)
     new_lines = _lines(new_text)
 
@@ -351,34 +372,20 @@ def compare_pair(old_text, new_text, path, user_rules=()):
         return result
 
     # --- pass 2 inputs: full shadows ---
-    # user rules are applied to the raw text BEFORE the built-in shadow, so a
-    # team's own churn (TargetLink/DaVinci ids, custom banners) is blanked the
-    # same way UUIDs are. Line count is preserved (userrules.apply guarantees
-    # it), so the two passes still line up. Pass 1 below keeps the ORIGINAL
-    # lines, so the reviewer still sees the real text.
+    # user rules rewrite or mask the raw text BEFORE the built-in shadow is
+    # read, so a team's own churn (TargetLink/DaVinci ids, custom banners) is
+    # blanked the same way UUIDs are. The shadow keeps the raw line count, so
+    # the two passes still line up. Pass 1 below keeps the ORIGINAL lines, so
+    # the reviewer still sees the real text.
+    shadow = partial(_shadow, ruleset=ruleset)
     old_skips, new_skips = [], []
-    u_old = userrules.apply(old_text, ext, user_rules, old_skips)
-    u_new = userrules.apply(new_text, ext, user_rules, new_skips)
+    old_shadow = userrules.truth_shadow(old_text, path, user_rules, shadow, old_skips)
+    new_shadow = userrules.truth_shadow(new_text, path, user_rules, shadow, new_skips)
     for side, skips in (('BASELINE', old_skips), ('CURRENT', new_skips)):
         for name, reason in skips:
-            result['notes'].append(
-                'custom rule {!r} not applied to {}: {}'.format(name, side, reason))
-    if ruleset == 'c':
-        old_shadow = c_rules.c_shadow(u_old)
-        new_shadow = c_rules.c_shadow(u_new)
-    elif ruleset == 'arxml':
-        old_shadow = arxml_rules.arxml_shadow(u_old)
-        new_shadow = arxml_rules.arxml_shadow(u_new)
-    elif ruleset == 'a2l':
-        old_shadow = a2l_rules.a2l_shadow(u_old)
-        new_shadow = a2l_rules.a2l_shadow(u_new)
-    elif ruleset in _GENERIC_COMMENT_RULES:
-        spec = langspec.SPECS[ruleset]
-        old_shadow = langspec.shadow(u_old, spec)
-        new_shadow = langspec.shadow(u_new, spec)
-    else:
-        old_shadow = c_rules.collapse_ws(u_old)
-        new_shadow = c_rules.collapse_ws(u_new)
+            result['notes'].append(userrules.skip_note(name, side, reason))
+            result.setdefault('rule_skips', []).append(
+                {'rule': name, 'side': side, 'reason': reason})
 
     old_shadow_lines = _lines(old_shadow)
     new_shadow_lines = _lines(new_shadow)
@@ -443,7 +450,7 @@ def compare_pair(old_text, new_text, path, user_rules=()):
     else:
         raw_hunks = ((part, False) for h in _diff_hunks(old_lines, new_lines)
                      for part in _split_balanced(h))
-    variants = _build_variants(old_text, new_text, ruleset, rename_map, ext,
+    variants = _build_variants(old_text, new_text, ruleset, rename_map, path,
                                user_rules)
 
     hunks = []
@@ -474,9 +481,11 @@ def compare_pair(old_text, new_text, path, user_rules=()):
                 kind = 'rename'  # autogen-name swap (rtb_/mangle/temp)
         if kind is None:
             kind = 'mixed'  # ignorable but caused by >1 rule combined
-            for name, ov, nv in variants:
+            for name, rule, ov, nv in variants:
                 if _slices_equal(h, ov, nv):
                     kind = name
+                    if rule is not None:
+                        extra = {'rule': rule.name}
                     break
         hunk = {'kind': kind, 'old_range': [i1, i2], 'new_range': [j1, j2]}
         hunk.update(extra)

@@ -255,7 +255,8 @@ class TestSettings(unittest.TestCase):
         self.assertFalse(win.show_comment.isChecked())
         self.assertFalse(win.show_unimportant.isChecked())
         self.assertEqual(app_config.load(path)['display'],
-                         {'comment': False, 'unimportant': False, 'hide_identical': True})
+                         {'comment': False, 'unimportant': False, 'hide_identical': True,
+                          'muted_rules': []})
         self.assertTrue(win.act_export.isEnabled())
 
         def change_scope(dialog):

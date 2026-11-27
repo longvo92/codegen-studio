@@ -877,7 +877,7 @@ class TestMutedCategories(unittest.TestCase):
         self.addCleanup(self.pane.deleteLater)
 
     def _show(self, muted=(), rel=REL):
-        self.pane.set_muted_modes(muted)
+        self.pane.set_muted_categories(muted)
         self.pane.show_file(rel, self.results[rel],
                             str(DEMO / 'old'), str(DEMO / 'new'))
         for _ in range(5):
@@ -902,7 +902,7 @@ class TestMutedCategories(unittest.TestCase):
                                    "float b; /* '<S21>/Gain' */\n", encoding='utf-8')
             result = scan(old, new)[rel]
             for muted, comment_mode in [((), 'comment'), (('comment',), 'muted')]:
-                self.pane.set_muted_modes(muted)
+                self.pane.set_muted_categories(muted)
                 self.pane.show_file(rel, result, str(old), str(new))
                 self.assertEqual([(r.old_no, r.new_no, r.mode) for r in self.pane.rows[:3]],
                                  [(1, 1, comment_mode), (2, None, 'real'), (3, 2, comment_mode)])
@@ -962,7 +962,7 @@ class TestMutedCategories(unittest.TestCase):
                                    + suffix, encoding='utf-8')
             result = scan(old, new)[rel]
             first, second, deleted, real = 33, 34, 37, 39
-            self.pane.set_muted_modes(('comment',))
+            self.pane.set_muted_categories(('comment',))
             self.pane.show_file(rel, result, str(old), str(new))
             for name in (theme.LIGHT, theme.DARK):
                 with self.subTest(theme=name):

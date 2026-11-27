@@ -1,6 +1,7 @@
 """Preferences for the viewer, and the single dialog that edits them."""
 
-import json
+from __future__ import annotations
+
 from copy import deepcopy
 from pathlib import Path
 from typing import NamedTuple
@@ -13,7 +14,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
 from .. import theme
 from .. import config as app_config
 from ..consistency import load_checker_config
-from ..userrules import read_items
+from .formats_editor import FileFormatsEditor
 from .icons import app_icon
 from .policy_editor import PolicyEditor
 
@@ -24,23 +25,26 @@ class Preferences(NamedTuple):
     comment: bool = True
     unimportant: bool = True
     hide_identical: bool = False
+    muted_rules: tuple[str, ...] = ()
 
     @classmethod
     def from_config(cls, config):
         """The viewer choices a settings dictionary holds."""
         display = config['display']
         return cls(config['appearance']['language'], config['appearance']['theme'],
-                   display['comment'], display['unimportant'], display['hide_identical'])
+                   display['comment'], display['unimportant'], display['hide_identical'],
+                   tuple(display['muted_rules']))
 
 
 class SettingsDialog(QDialog):
     PAGES = ('general', 'code_check', 'compare')
 
-    def __init__(self, parent, config, texts):
+    def __init__(self, parent, config, texts, *, project_layer=None):
         """``config`` is a draft: the settings in use, with the display and
         appearance choices the window currently shows. Sections the dialog has
         no field for (report options, ``compare.arxml_only``...) are carried
-        through Save and Export unchanged."""
+        through Save and Export unchanged. ``project_layer`` is the rules
+        file of this launch (``--rules``): listed read-only, never saved."""
         super().__init__(parent)
         self._text = tr = texts
         self._replaced_config = False
@@ -130,12 +134,9 @@ class SettingsDialog(QDialog):
         self.compare_exclude.setPlaceholderText(tr('Excluded globs, one per line'))
         compare_layout.addWidget(QLabel(tr('Compare exclusions')))
         compare_layout.addWidget(self.compare_exclude)
-        self.rules = QPlainTextEdit(json.dumps(self._config['compare']['custom_rules'], indent=2))
-        compare_layout.addWidget(QLabel(tr('Custom noise rules (JSON)')))
-        import_rules = QPushButton(tr('Import Rules…'))
-        import_rules.clicked.connect(self._import_rules)
-        compare_layout.addWidget(import_rules)
-        compare_layout.addWidget(self.rules)
+        self.formats_editor = FileFormatsEditor(tr, project_layer)
+        self.formats_editor.set_formats(self._config['compare']['file_formats'])
+        compare_layout.addWidget(self.formats_editor, 1)
         self.tabs.addTab(compare_tab, tr('Compare'))
 
         actions = QHBoxLayout()
@@ -162,7 +163,7 @@ class SettingsDialog(QDialog):
         display = self._config['display']
         return Preferences(self.language.currentData(), self.theme.currentData(),
                            display['comment'], display['unimportant'],
-                           display['hide_identical'])
+                           display['hide_identical'], tuple(display['muted_rules']))
 
     def _pick_codegen(self):
         path = QFileDialog.getExistingDirectory(self, self._text('Codegen output folder'),
@@ -194,7 +195,7 @@ class SettingsDialog(QDialog):
         value = deepcopy(self._config)
         value['appearance'].update(language=self.language.currentData(), theme=self.theme.currentData())
         value['compare'].update(exclude=[x.strip() for x in self.compare_exclude.toPlainText().splitlines() if x.strip()],
-                                custom_rules=json.loads(self.rules.toPlainText()))
+                                file_formats=self.formats_editor.formats())
         value['code_check']['policy'] = self.policy_editor.policy()
         value['code_check'].update(
             exclude=[x.strip() for x in self.check_exclude.toPlainText().splitlines() if x.strip()],
@@ -208,7 +209,7 @@ class SettingsDialog(QDialog):
         self.language.setCurrentIndex(self.language.findData(value['appearance']['language']))
         self.theme.setCurrentIndex(self.theme.findData(value['appearance']['theme']))
         self.compare_exclude.setPlainText('\n'.join(value['compare']['exclude']))
-        self.rules.setPlainText(json.dumps(value['compare']['custom_rules'], indent=2))
+        self.formats_editor.set_formats(value['compare']['file_formats'])
         self.policy_editor.set_policy(value['code_check']['policy'])
         self.check_exclude.setPlainText('\n'.join(value['code_check']['exclude']))
         self.check_ignore.setText(value['code_check']['ignore_regex'])
@@ -239,15 +240,3 @@ class SettingsDialog(QDialog):
     def _restore_defaults(self):
         self._load_fields(app_config.defaults())
         self._replaced_config = True
-
-    def _import_rules(self):
-        path, _ = QFileDialog.getOpenFileName(self, self._text('Import Rules…'), '', 'JSON (*.json)')
-        if path:
-            try:
-                rules = read_items(path)
-                candidate = app_config.defaults()
-                candidate['compare']['custom_rules'] = rules
-                app_config.validate(candidate)
-                self.rules.setPlainText(json.dumps(rules, indent=2, ensure_ascii=False))
-            except (OSError, UnicodeError, ValueError) as exc:
-                QMessageBox.warning(self, self._text('Settings'), str(exc))

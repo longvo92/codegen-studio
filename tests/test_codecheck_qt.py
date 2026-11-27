@@ -694,8 +694,11 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         toolbar_top = self.win.compare_toolbar.mapTo(self.win, QPoint(0, 0)).y()
         self.assertLessEqual(tree_bottom, toolbar_top)
         self.assertTrue(self.win.files_dock.isAncestorOf(self.win.compare_toolbar))
+        # the Custom rules menu button is hidden while no rule is in force
         self.assertEqual(self.win.compare_toolbar.actions(),
-                         [self.win.show_comment, self.win.show_unimportant])
+                         [self.win.show_comment, self.win.show_unimportant,
+                          self.win._rules_action])
+        self.assertFalse(self.win._rules_action.isVisible())
         self.assertTrue(self.win.compare_toolbar.isVisible())
         # Open folders, Git compare and Export live in the File menu only
         toolbars = self.win.findChildren(QToolBar)

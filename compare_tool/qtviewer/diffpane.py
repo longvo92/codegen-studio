@@ -36,8 +36,8 @@ from .i18n import Texts
 from ..scanner import looks_binary, read_text
 from ..syntax import language_for
 from ..view_model import (A2L_KINDS, MUTED, SWC_DISPLAY, Row, a2l_kind_label,
-                          aligned_rows, char_span, hunk_row_starts, mode_of,
-                          mute_rows, row_with)
+                          aligned_rows, char_span, hunk_row_starts, mute_rows,
+                          row_with, stop_indexes)
 from . import highlight
 from .highlight import CodeHighlighter
 from .icons import logo_pixmap
@@ -441,7 +441,7 @@ class DiffPane(QStackedWidget):
         self.rows = []
         self._stops = []           # first row of every F7/F8 stop, in file order
         self._row_fn = []          # enclosing scope name per row, for the caption
-        self._muted = ()           # row modes played down in the panes
+        self._muted = ()           # categories played down in the panes
         self._rel = None           # file currently shown
         # what show_file was last called with, so a theme switch can re-render
         # the same file from the same arguments instead of half-repainting it
@@ -965,9 +965,10 @@ class DiffPane(QStackedWidget):
 
     # --- public seam ---
 
-    def set_muted_modes(self, modes):
-        """Row modes to play down in the panes -- the same categories the
-        compare rules stop reporting.
+    def set_muted_categories(self, categories):
+        """Categories to play down in the panes (``comment``, ``minor`` and
+        ``rule:<name>``, see :func:`view_model.hunk_category`) -- the same ones
+        the compare rules stop reporting.
 
         Unticking `Unimportant` should not leave a wall of red and green in the
         code claiming to be changes; but taking those lines away costs the
@@ -975,14 +976,14 @@ class DiffPane(QStackedWidget):
         file is mostly banner churn. A gutter bracket marks their position and
         the minimap and F7/F8 skip them.
 
-        A TICKED category is the opposite case: Comment and Unimportant hunks
-        then keep their own diff colour, same as a real change, and F7/F8
+        A TICKED category is the opposite case: Comment, Unimportant and
+        custom-rule hunks then keep their own diff colour, same as a real change, and F7/F8
         stops on them too -- so the reviewer can step through everything on
         screen, not just what counts. They still carry no Unit (see
         show_file), so landing on one never offers a note to sign off.
 
         Takes effect on the next ``show_file``."""
-        self._muted = tuple(modes)
+        self._muted = tuple(categories)
 
     def clear(self):
         self._logo.setVisible(False)
@@ -1086,6 +1087,10 @@ class DiffPane(QStackedWidget):
         sem = _semantic_summary(result or {})
         if sem:
             parts.append(sem)
+        # a custom rule a guard left out of this file: said where it is read
+        for skip in (result or {}).get('rule_skips', ()):
+            parts.append(Message('Custom rule {} not applied to {}: {}',
+                                 skip['rule'], skip['side'], skip['reason']))
         self._head_parts = parts
         self._pos_text = ''
         self._render_header()
@@ -1143,13 +1148,10 @@ class DiffPane(QStackedWidget):
         # coloured rows is what makes "change 3 of 7" and the hunk count the
         # CLI prints the same thing.
         #
-        # A Comment or Unimportant hunk is also a stop -- but only while its
-        # category is being shown (its mode is not in self._muted): a hunk the
-        # reviewer just told the tool to fold away should not make F7/F8 land
-        # on it anyway.
-        shown = {'real', 'moved'} | ({'comment', 'minor'} - set(self._muted))
-        self._stops = sorted(starts[i] for i, h in enumerate(hunks)
-                             if i < len(starts) and mode_of(h['kind']) in shown)
+        # A Comment, Unimportant or custom-rule hunk is also a stop -- but only
+        # while its category is being shown: a hunk the reviewer just told the
+        # tool to fold away should not make F7/F8 land on it anyway.
+        self._stops = stop_indexes(hunks, starts, self._muted)
         self._cur_idx = 0
         self.setCurrentIndex(1)
         # start at the top of the file; jump to the first change only if there

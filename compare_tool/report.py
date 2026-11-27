@@ -18,8 +18,8 @@ from .report_assets import _CSS, _THEME_BUTTON, _THEME_JS
 from .scanner import (looks_binary, read_text, summarize, summarize_a2l,
                       summarize_ifaces, summarize_rte, summarize_swcs)
 from .view_model import (A2L_KINDS, SWC_DISPLAY, VERDICT_MARK,
-                         a2l_kind_label, char_span,
-                         iface_kind, mode_of, swc_item)
+                         a2l_kind_label, char_span, hunk_label,
+                         iface_kind, mode_of, rule_tally, swc_item)
 
 CONTEXT = 3
 MAX_CONTENT = 400  # max lines shown for added/deleted file content
@@ -224,7 +224,7 @@ def _group_table(old_lines, new_lines, group, language=None, old_states=None,
             # no real change at all, and it must not open to an empty box.
             if not mixed and not lean:
                 what = ('comment' if mode == 'comment'
-                        else 'minor ({})'.format(_esc(h['kind'])))
+                        else 'minor ({})'.format(_esc(hunk_label(h))))
                 rows.append('<tr class="gap {}ph"><td colspan="4">⋯ {} {} line{} '
                             'hidden</td></tr>'.format(_MODE_TR[mode], span, what,
                                                       '' if span == 1 else 's'))
@@ -823,16 +823,21 @@ def _content_table(lines, cls, language=None):
     return out
 
 
-# How a noise kind is SPELLED beside a file name. The keys are the rules'
-# own vocabulary, which is lower-case because it is a dict key, not a label.
-# Anything not listed here still shows, with its first letter raised: a kind
-# added to a rules module may look plain, it may never go missing.
-_KIND_LABEL = {'uuid': 'UUID', 'sw-version': 'SW version',
-               'line-endings': 'Line endings'}
+def _rule_skip_notes(r):
+    """One note per custom rule left out of this file, with its reason. Never
+    a verdict: the file is judged as if the rule were not there."""
+    return ''.join('<div class="filenote">&#9888; Custom rule {} not applied to {}: {}</div>'
+                   .format(_esc(skip['rule']), _esc(skip['side']), _esc(skip['reason']))
+                   for skip in r.get('rule_skips', ()))
 
 
-def _kind_label(kind):
-    return _KIND_LABEL.get(kind, kind[:1].upper() + kind[1:])
+def _custom_rules_line(results):
+    """The ``Custom rules:`` line under the badges; empty with no custom hunk."""
+    tally = rule_tally(results)
+    if not tally:
+        return ''
+    return '<div class="filenote">Custom rules: {}</div>'.format('; '.join(
+        '{} {} hunk(s) in {} file(s)'.format(_esc(t.rule), t.hunks, t.files) for t in tally))
 
 
 def _autosar_section(results, anchors):
@@ -1066,6 +1071,8 @@ def _file_section(rel, results, old_root, new_root, anchors, max_rows=0):
                                         len(lines), '' if len(lines) == 1 else 's')))
             parts.append(_notes(r))
             parts.append(_content_table(lines, side, syntax.language_for(rel)))
+    if r.get('rule_skips'):
+        parts.insert(1, _rule_skip_notes(r))
     parts.append('</div></details>')
     return ''.join(parts)
 
@@ -1277,6 +1284,7 @@ def build_report(results, old_root, new_root, old_label=None,
                  '<span class="badge b-del" onclick="tg(this,\'del\')">{deleted} Deleted</span>'
                  '<span class="badge b-ign off" onclick="tg(this,\'ign\')">{ignorable-only} Unimportant</span>'
                  '</span>'.format(**counts) + '</div>')
+    parts.append(_custom_rules_line(results))
     if groups:
         parts.append(_overview_table(groups, results, model_anchors))
     parts.append(_autosar_section(results, anchors))

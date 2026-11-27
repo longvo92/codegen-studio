@@ -67,7 +67,7 @@ class ScanWorker(_Worker):
         try:
             # scanned rule-free on purpose: the window applies the category
             # rules to these results, so toggling one never rescans the disk.
-            # --rules noise patterns are NOT a toggle -- they change the verdict
+            # custom rules are NOT a toggle of this scan -- they change the verdict
             # like the built-in rules do, so they are baked into the scan here.
             results = scan(self.old, self.new, progress=self._progress,
                            exclude=self.exclude, include=self.include,

@@ -60,7 +60,7 @@ _SARIF_RULE_NAME = {
 def _hunk(h):
     out = {'kind': h['kind'], 'old_range': list(h['old_range']),
            'new_range': list(h['new_range'])}
-    for k in ('moved_to', 'moved_from'):
+    for k in ('moved_to', 'moved_from', 'rule'):
         if k in h:
             out[k] = h[k]
     return out
@@ -80,6 +80,8 @@ def _file_entry(rel, r):
     for k in ('moved_from', 'moved_to', 'move_status', 'move_similarity'):
         if k in r:
             entry[k] = r[k]
+    if r.get('rule_skips'):
+        entry['rule_skips'] = [dict(skip) for skip in r['rule_skips']]
     # semantic extras are already lists of arrays (json-safe); pass through
     for k in ('ifaces', 'swc', 'rte', 'a2l'):
         if k in r:
