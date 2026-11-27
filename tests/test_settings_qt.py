@@ -126,6 +126,15 @@ class TestSettings(unittest.TestCase):
         self.addCleanup(cli.close)
         self.assertTrue(cli.banner.isHidden())
 
+    def test_unreadable_settings_show_a_banner_until_saved(self):
+        path = Path(self.tmp.name) / 'broken.yaml'
+        path.write_text('schema_version: 1\ncompare:\n  skip_var_rename: true\n', encoding='utf-8')
+        with mock.patch.object(app_config, 'settings_path', return_value=path):
+            win = MainWindow()
+        self.addCleanup(win.close)
+        self.assertFalse(win.banner.isHidden())
+        self.assertIn('Settings could not be loaded', win.banner.text())
+
     def test_invalid_settings_fall_back_to_defaults(self):
         for key in Preferences._fields:
             self.store.setValue(key, 'unrecognized')
