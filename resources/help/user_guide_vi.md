@@ -7,12 +7,11 @@ chỗ code C và ARXML không khớp. **Auto Fix** sửa các khai báo ARXML c�
 
 ## Bắt đầu nhanh
 
-1. **File → Mở thư mục…** (**Ctrl+Shift+O**) hoặc **Mở ZIP…**, hoặc thả thư mục/ZIP vào cửa sổ.
-   Code Check chạy ngay.
+1. **File → Mở…** (**Ctrl+O**), nhập hoặc duyệt tới CURRENT (thư mục hoặc ZIP) rồi bấm **Kiểm tra**,
+   hoặc thả thư mục/ZIP vào cửa sổ. Code Check chạy ngay.
 2. Đọc danh sách finding. Chọn một dòng để xem code trong **Source**; rê chuột lên dòng để xem lý do.
 3. Nếu **Auto Fix (N)** bật, bấm để sửa toàn bộ lỗi codegen trong một bước.
-4. Để so sánh hai lần generate, dùng **File → Mở thư mục…** (**Ctrl+O**, mục *Open folders…*) và chọn
-   BASELINE, CURRENT. **Xuất report…** (**Ctrl+E**) lưu HTML report đọc offline.
+4. Để so sánh hai lần generate, điền **So sánh với** trong cùng hộp thoại. **Xuất report…** (**Ctrl+E**) lưu HTML report đọc offline.
 
 ## Code Check
 
@@ -64,8 +63,10 @@ xác nhận.
 
 ## So sánh
 
-1. **File → Mở thư mục…** (mục *Open folders…*) và chọn BASELINE, CURRENT, mỗi bên là thư mục hoặc ZIP. Cũng
-   có thể thả cả hai vào cửa sổ, BASELINE trước. **File → Nguồn gần đây** mở lại một cặp nguồn hoặc phép
+1. **File → Mở…**: CURRENT là bản đang review, **So sánh với** là BASELINE. Mỗi bên là thư mục, ZIP hoặc
+   Git revision (branch, tag, commit hay `HEAD~1`) của thư mục ở ô còn lại. Khi CURRENT là thư mục trong
+   repository Git, **Bản generate trước** gợi ý `HEAD~1` làm BASELINE. Cũng có thể thả cả hai vào cửa sổ,
+   BASELINE trước. **File → Nguồn gần đây** mở lại một cặp nguồn hoặc phép
    so sánh Git gần đây.
 2. **File → So sánh với Git…** so sánh hai commit của một thư mục trong repository Git: chọn thư mục, giữ
    Ctrl để chọn hai commit, bấm chuột phải rồi chọn **So sánh các commit đã chọn**. Commit cũ hơn là
@@ -98,7 +99,7 @@ của file sẽ không được áp dụng và file vẫn là thay đổi thật
 
 | Phím tắt | Tác vụ |
 |---|---|
-| **Ctrl+Shift+O** / **Ctrl+O** / **Ctrl+G** | Mở thư mục / Mở hai thư mục / So sánh với Git |
+| **Ctrl+O** / **Ctrl+G** | Mở / So sánh với Git |
 | **F5** | Chạy: kiểm tra lại, và so sánh lại khi đã mở hai nguồn |
 | **Ctrl+1** / **Ctrl+2** | View Code Check / So sánh |
 | **F7** / **F8** | Thay đổi trước / sau giữa các file |

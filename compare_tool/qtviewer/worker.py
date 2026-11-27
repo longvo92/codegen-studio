@@ -4,12 +4,10 @@ signals only (Qt queues cross-thread signals), never by touching widgets.
 """
 
 import gc
-import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QThread, QTimer, Signal
 
-from .. import zipsource
 from ..consistency import current_tree_check
 from ..scanner import scan
 
@@ -85,7 +83,8 @@ class ScanWorker(_Worker):
 
 
 class CodeCheckWorker(_Worker):
-    """Use the CLI checker off the GUI thread, retaining ZIP sources for inspection."""
+    """Use the CLI checker off the GUI thread. ``source`` is a folder (a ZIP or a
+    Git revision was unpacked before)."""
 
     done = Signal(object, str)
     failed = Signal(str)
@@ -96,27 +95,17 @@ class CodeCheckWorker(_Worker):
         self.config = config   # the checker policy dictionary
         self.exclude = tuple(exclude)
         self.ignore_regex = ignore_regex
-        self._temp = None
 
     def run(self):
         try:
             root = Path(self.source)
             if not root.is_dir():
-                if not zipsource.is_zip(root):
-                    raise ValueError('CURRENT must be an existing folder or readable ZIP: {}'.format(root))
-                self._temp = tempfile.TemporaryDirectory(prefix='codegen-check-')
-                root = zipsource.extract(root, self._temp.name)
+                raise ValueError('CURRENT must be an existing folder: {}'.format(root))
             check = current_tree_check(root, self.config, self.exclude,
                                        self.ignore_regex or None)
             self.done.emit(check, str(root))
         except Exception as e:
             self.failed.emit('{}: {}'.format(type(e).__name__, e))
-
-    def cleanup(self):
-        """Called only after the thread finishes and its source is no longer displayed."""
-        if self._temp is not None:
-            self._temp.cleanup()
-            self._temp = None
 
 class TaskWorker(_Worker):
     """Return both results and typed exceptions after the thread stops."""

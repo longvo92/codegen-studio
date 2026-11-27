@@ -18,7 +18,6 @@ from ..messages import Message
 from ..fix_suggestions import (AutoFixError, apply_auto_fix, auto_fix_suggestion, fail_counts,
                                finding_key,
                                plan_auto_fix, undo_auto_fix)
-from ..zipsource import is_zip
 from ..consistency import (CATEGORY_LABEL, CHECKER_SCOPE, finding_detail, finding_location,
                            ignored_explanation)
 from ..scanner import read_text
@@ -66,9 +65,10 @@ class CodeCheckPage(QWidget):
         self._count_text = 'No results yet'
         self._source_message = ''
         self._result_path = ''
-        # the one CURRENT this page checks: set by File > Open folder…, Open
-        # folders…, Git compare, Recent sources or a drop (``set_source``)
+        # the one CURRENT this page checks: set by File > Open…, Git
+        # compare, Recent sources or a drop (``set_source``)
         self._source = ''
+        self._display = ''   # what to call it when the folder is a ZIP's or a revision's
         self._queued = False   # a source change waiting for the running check
         self.worker = None
         # Auto Fix: the decision for the shown result (``plan_auto_fix`` on a
@@ -220,14 +220,17 @@ class CodeCheckPage(QWidget):
         """The CURRENT folder or ZIP this page checks ('' before one is opened)."""
         return self._source
 
-    def set_source(self, path, *, run=True):
+    def set_source(self, path, *, display=None, run=True):
         """Check ``path`` now. Every way of opening a source ends here, so a
         check always follows: a running check finishes first and the new
         source runs right after it (never two at once, never during a write).
-        ``run=False`` only selects it."""
+        ``run=False`` only selects it. ``path`` is always a folder: a ZIP or a
+        Git revision is unpacked first (``sources.resolve``) and ``display``
+        names it for the reader."""
         path = str(path or '')
         changed = path != self._source
         self._source = path
+        self._display = display or ''
         if changed and self.check is not None:
             self.invalidate_check()
         if not run:
@@ -273,8 +276,8 @@ class CodeCheckPage(QWidget):
         self.context = context
         self._recheck_baseline = baseline
         source, exclude = context.source, context.exclude
-        self._result_path = source
-        self.result_source.setText(self._text('Results for: {}', source))
+        self._result_path = self._display or source
+        self.result_source.setText(self._text('Results for: {}', self._result_path))
         self.result_source.show()
         # A tree reset can emit selection changes before Qt clears the current
         # item. Detach the old rows before replacing their backing results.
@@ -548,7 +551,6 @@ class CodeCheckPage(QWidget):
         """Auto Fix writes only into a real folder the reviewer opened, never
         into a ZIP extraction or a Git revision checkout."""
         return (self.context is not None and self.root is not None
-                and not is_zip(Path(self.context.source))
                 and not self.temporary_source(self.root))
 
     def _drop_fix(self):
@@ -768,6 +770,5 @@ class CodeCheckPage(QWidget):
     def cleanup(self):
         self._drop_fix()
         if self.worker and not self.worker.isRunning():
-            self.worker.cleanup()
             self.worker.deleteLater()
             self.worker = None

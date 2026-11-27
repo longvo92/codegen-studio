@@ -164,6 +164,24 @@ class TestZipArguments(unittest.TestCase):
                 main([str(old), str(new), '--report', str(tmp / 'o.html')])
         self.assertFalse(made.exists(), 'zip extraction temp dir was left behind')
 
+    def test_the_viewer_gets_zip_paths_and_refuses_a_missing_folder(self):
+        # the window unpacks sources itself: the launch hands over the paths
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        tmp = Path(tempfile.mkdtemp())
+        old = self._zip(tmp, 'a.zip', {'gen/m.c': 'int a;\n'})
+        new = self._zip(tmp, 'b.zip', {'gen/m.c': 'int b;\n'})
+        with mock.patch('compare_tool.qtviewer.run_viewer', return_value=0) as launch:
+            self.assertEqual(main(['--qt', str(old), str(new)]), 0)
+        self.assertEqual(launch.call_args.args[:2], (str(old), str(new)))
+        self.assertNotIn('temporary_root', launch.call_args.kwargs)
+        with mock.patch('compare_tool.qtviewer.run_viewer', return_value=0) as launch:
+            with self.assertRaises(SystemExit) as caught:
+                quiet(main, ['--qt', str(tmp / 'missing'), str(new)])
+        self.assertEqual(caught.exception.code, 2)
+        launch.assert_not_called()
+
     def test_an_unreadable_zip_is_a_fatal_usage_error(self):
         # a valid but empty archive: recognised as a zip, but nothing to
         # compare -- must exit loudly, never fall through to an empty folder

@@ -7,12 +7,11 @@ bar, with **View** or with **Ctrl+1** (Code Check) and **Ctrl+2** (Compare).
 
 ## Quick start
 
-1. **File → Open folder…** (**Ctrl+Shift+O**) or **Open ZIP…**, or drop a folder or ZIP on the window.
-   Code Check runs at once.
+1. **File → Open…** (**Ctrl+O**), enter or browse to CURRENT (a folder or ZIP) and press **Check**, or drop
+   a folder or ZIP on the window. Code Check runs at once.
 2. Read the findings. Select a row to see the code in **Source**; hover it for the reason.
 3. If **Auto Fix (N)** is enabled, press it to repair all codegen errors in one step.
-4. To compare two generations, **File → Open folders…** (**Ctrl+O**) and set BASELINE and CURRENT.
-   **Export report…** (**Ctrl+E**) saves an offline HTML report.
+4. To compare two generations, fill **Compare with** in the same dialog. **Export report…** (**Ctrl+E**) saves an offline HTML report.
 
 ## Code Check
 
@@ -65,8 +64,10 @@ and no confirmation.
 
 ## Compare
 
-1. **File → Open folders…** and choose BASELINE and CURRENT, each a folder or a ZIP. You can also drop both
-   on the window, BASELINE first. **File → Recent sources** reopens a recent pair or Git comparison.
+1. **File → Open…**: CURRENT is what you review, **Compare with** is BASELINE. Each is a folder, a ZIP
+   or a Git revision (a branch, tag, commit or `HEAD~1`) of the folder in the other field. When CURRENT is
+   a folder in a Git repository, **Previous generation** offers `HEAD~1` as BASELINE. You can also drop
+   both on the window, BASELINE first. **File → Recent sources** reopens a recent pair or Git comparison.
 2. **File → Git compare…** compares two commits of a folder in a Git repository: pick the folder, Ctrl-click
    two commits, right-click and choose **Compare selected**. The older commit is BASELINE; **Swap
    baseline/current** reverses it. **Compare with working tree** includes uncommitted changes. Only local
@@ -100,7 +101,7 @@ much of a file is not applied and the file stays a real change.
 
 | Shortcut | Action |
 |---|---|
-| **Ctrl+Shift+O** / **Ctrl+O** / **Ctrl+G** | Open folder / Open folders / Git compare |
+| **Ctrl+O** / **Ctrl+G** | Open / Git compare |
 | **F5** | Run: check again, and compare again when two sources are open |
 | **Ctrl+1** / **Ctrl+2** | Code Check / Compare view |
 | **F7** / **F8** | Previous / next change across files |

@@ -81,9 +81,28 @@ VI = {
     'The release notes (CHANGELOG.md) are not shipped with this install.\n\nSee the releases page:\nhttps://github.com/longvo92/codegen-compare-tool/releases':
         'Bản cài đặt này thiếu ghi chú phát hành (CHANGELOG.md).\n\nXem trang phát hành:\nhttps://github.com/longvo92/codegen-compare-tool/releases',
     'Compare': 'So sánh',
-    'Open folders…': 'Mở thư mục…',
-    'Choose the BASELINE and CURRENT folders — or drop them straight onto the window':
-        'Chọn thư mục BASELINE và CURRENT hoặc kéo thả trực tiếp vào cửa sổ',
+    'Open…': 'Mở…',
+    'Check a folder or ZIP — add Compare with to compare it with another folder, ZIP or Git revision. Dropping them onto the window works too.': 'Kiểm tra một thư mục hoặc ZIP. Điền Compare with để so sánh với thư mục, ZIP hay Git revision khác. Cũng có thể kéo thả vào cửa sổ.',
+    'Compare with': 'So sánh với',
+    'Folder, ZIP or Git revision…': 'Thư mục, ZIP hoặc Git revision…',
+    'Optional: folder, ZIP or Git revision…': 'Tùy chọn: thư mục, ZIP hoặc Git revision…',
+    'Recent': 'Gần đây',
+    'Swap': 'Đổi chỗ',
+    'Swap CURRENT and Compare with': 'Đổi chỗ CURRENT và Compare with',
+    'Folder…': 'Thư mục…',
+    'ZIP…': 'ZIP…',
+    'ZIP': 'ZIP',
+    'Git revision': 'Git revision',
+    'Git revision · {} {}': 'Git revision · {} {}',
+    'Use as folder': 'Dùng như thư mục',
+    'Use as Git revision': 'Dùng như Git revision',
+    'Check': 'Kiểm tra',
+    'Check and compare': 'Kiểm tra và so sánh',
+    'Previous generation: {}': 'Bản generate trước: {}',
+    'Opening sources…': 'Đang mở nguồn…',
+    'Source could not be opened': 'Không mở được nguồn',
+    'A Git revision needs a folder inside a Git repository in the other field': 'Git revision cần một thư mục trong Git repository ở ô còn lại',
+    'Drop a folder or ZIP here to check it, or two to compare them.\nOr use File → Open… (Ctrl+O), or File → Git compare… (Ctrl+G) for one folder and its own history.': 'Thả một thư mục hoặc ZIP vào đây để kiểm tra, hoặc thả hai để so sánh.\nHoặc chọn File → Mở… (Ctrl+O), hay File → So sánh với Git… (Ctrl+G) để đối chiếu với một commit.',
     'Git compare…': 'So sánh với Git…',
     'Compare Git commits or compare a commit with the working tree':
         'So sánh hai commit Git hoặc so sánh một commit với working tree',
@@ -182,9 +201,6 @@ VI = {
     'gained an RTE access while a peer model stayed identical -- review dependencies and generation records; regeneration need is unproven':
         'có thêm RTE access trong khi một model khác giữ nguyên. Xem lại dependency và lịch sử code generation để xác định có cần regeneration hay không.',
     'Select a file in the tree to view its diff.': 'Chọn một file trong cây để xem Diff.',
-    'BASELINE: {}\n\nNow drop the CURRENT folder.': 'BASELINE: {}\n\nThả thư mục CURRENT vào đây.',
-    'Drop the BASELINE and CURRENT folders (or .zip artifacts) here.\nOr use File → Open folders… (Ctrl+O), or File → Git compare… (Ctrl+G) for one folder and its own history.':
-        'Thả thư mục hoặc file ZIP của BASELINE và CURRENT vào đây.\nHoặc chọn File → Mở thư mục… (Ctrl+O), hay File → So sánh với Git… (Ctrl+G) để đối chiếu với một commit.',
     '{}\n\nBinary file differs.': '{}\n\nFile binary có khác biệt.',
     '{}\n\nBinary file {}.': '{}\n\nFile binary: {}.',
     '{}\n\nIdentical (binary).': '{}\n\nIdentical (file binary).',
@@ -223,9 +239,6 @@ VI = {
         '‼ QUÉT THẤT BẠI — không có kết quả. Các file có thể đã thay đổi: {}',
     '⚠ COMPARE INCOMPLETE — {} path(s) NOT compared (treat as potentially changed): {}':
         '⚠ SO SÁNH CHƯA HOÀN TẤT — {} đường dẫn NOT compared, có thể đã thay đổi: {}',
-    'Compare two folders': 'So sánh hai thư mục',
-    'BASELINE is the previous generation, CURRENT is the one being reviewed. Either can be a folder or a .zip.':
-        'BASELINE là bản code generation trước đó. CURRENT là bản đang review. Mỗi bên có thể là thư mục hoặc file ZIP.',
     'Choose a folder or a .zip…': 'Chọn thư mục hoặc file ZIP…',
     'Browse…': 'Duyệt…',
     'Folder': 'Thư mục',
@@ -397,10 +410,6 @@ VI = {
     '{}  ·  {} ignored': '{}  ·  {} bị bỏ qua',
     'Scope': 'Phạm vi',
     'Ignored-port regex': 'Regex bỏ qua Port',
-    'Open folder…': 'Mở thư mục…',
-    'Open ZIP…': 'Mở ZIP…',
-    'Open one CURRENT folder and check it.': 'Mở một thư mục CURRENT và kiểm tra nó.',
-    'Open one CURRENT ZIP and check it.': 'Mở một file ZIP CURRENT và kiểm tra nó.',
     'Run': 'Chạy',
     'Run Code Check again, and Compare when two sources are open.':
         'Chạy lại Code Check, và So sánh khi đã mở hai nguồn.',

@@ -16,6 +16,8 @@ from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMainWindow, QMenu
 
+from .. import sources
+
 STATE_FILE = 'window-state.json'
 STATE_VERSION = 1
 MAX_RECENT = 8
@@ -33,9 +35,12 @@ def _valid_entry(entry):
     if entry.get('kind') == 'folders':
         return all(isinstance(entry.get(k), str) and entry[k] for k in ('old', 'new'))
     if entry.get('kind') == 'git':
-        current = entry.get('current')
-        return (all(isinstance(entry.get(k), str) and entry[k] for k in ('folder', 'baseline'))
-                and (current is None or (isinstance(current, str) and current)))
+        # a side is a commit, or None for the working tree; never both None
+        baseline, current = entry.get('baseline'), entry.get('current')
+        return (isinstance(entry.get('folder'), str) and bool(entry['folder'])
+                and all(side is None or (isinstance(side, str) and bool(side))
+                        for side in (baseline, current))
+                and not (baseline is None and current is None))
     return False
 
 
@@ -44,7 +49,7 @@ def _identity(entry):
         return ('folder', _normal(entry['path']))
     if entry['kind'] == 'folders':
         return ('folders', _normal(entry['old']), _normal(entry['new']))
-    return ('git', _normal(entry['folder']), entry['baseline'], entry.get('current'))
+    return ('git', _normal(entry['folder']), entry.get('baseline'), entry.get('current'))
 
 
 def folder_entry(path):
@@ -57,7 +62,45 @@ def folders_entry(old, new):
 
 
 def git_entry(folder, baseline, current):
+    """One folder and its history: BASELINE and CURRENT are full commit SHAs,
+    or None for the working tree (never both)."""
     return {'kind': 'git', 'folder': str(folder), 'baseline': baseline, 'current': current}
+
+
+def request_to_entry(request):
+    """A Recent sources entry for what was opened. ``ValueError`` when it has
+    no entry shape (a revision of one folder next to another folder)."""
+    current, baseline = request.current, request.baseline
+    if baseline is None:
+        if current.kind == sources.GIT:
+            raise ValueError('a Git revision needs a folder to anchor it')
+        return folder_entry(current.path)
+    if sources.GIT not in (current.kind, baseline.kind):
+        return folders_entry(baseline.path, current.path)
+    anchors = {_normal(side.path) for side in (current, baseline)}
+    if len(anchors) != 1 or sources.ZIP in (current.kind, baseline.kind):
+        raise ValueError('a Git revision and its other side must share one folder')
+    anchor = current.path
+    return git_entry(anchor, baseline.rev if baseline.kind == sources.GIT else None,
+                     current.rev if current.kind == sources.GIT else None)
+
+
+def entry_to_request(entry):
+    """What a Recent sources entry opens: the inverse of ``request_to_entry``."""
+    def path_side(path):
+        return sources.path_spec(path) or sources.SourceSpec(sources.FOLDER, path)
+
+    if entry['kind'] == 'folder':
+        return sources.OpenRequest(path_side(entry['path']))
+    if entry['kind'] == 'folders':
+        return sources.OpenRequest(path_side(entry['new']), path_side(entry['old']))
+
+    def git_side(rev):
+        folder = entry['folder']
+        return (sources.SourceSpec(sources.GIT, folder, rev) if rev
+                else sources.SourceSpec(sources.FOLDER, folder))
+
+    return sources.OpenRequest(git_side(entry.get('current')), git_side(entry.get('baseline')))
 
 
 def entry_available(entry):
@@ -75,9 +118,11 @@ def entry_label(entry, tr):
     if entry['kind'] == 'folders':
         return '{}  →  {}'.format(Path(entry['old']).name or entry['old'],
                                   Path(entry['new']).name or entry['new'])
-    current = entry['current'][:8] if entry.get('current') else tr('Working tree')
+    def side(sha):
+        return sha[:8] if sha else tr('Working tree')
+
     return tr('Git · {}  ·  {} → {}', Path(entry['folder']).name or entry['folder'],
-              entry['baseline'][:8], current)
+              side(entry.get('baseline')), side(entry.get('current')))
 
 
 def entry_tooltip(entry):
@@ -85,7 +130,7 @@ def entry_tooltip(entry):
         return entry['path']
     if entry['kind'] == 'folders':
         return '{}\n{}'.format(entry['old'], entry['new'])
-    return '\n'.join(filter(None, (entry['folder'], entry['baseline'], entry.get('current'))))
+    return '\n'.join(filter(None, (entry['folder'], entry.get('baseline'), entry.get('current'))))
 
 
 def _blobs(data, key):
@@ -114,7 +159,6 @@ class WindowState:
         self.path = Path(path) if path is not None else None
         self.geometry = None
         self.recent = []
-        self.tools = {}   # tool window key -> geometry
         self.layouts = {}  # workspace view key -> dock layout (QMainWindow state)
         self.error = ''
         self._load()
@@ -141,10 +185,9 @@ class WindowState:
             if not isinstance(recent, list):
                 raise ValueError('window state recent sources must be a list')
             self.recent = [e for e in recent if _valid_entry(e)][:MAX_RECENT]
-            self.tools = _blobs(data, 'tools')
             self.layouts = _blobs(data, 'layouts')
         except (OSError, UnicodeError, ValueError) as exc:
-            self.geometry, self.recent, self.tools, self.layouts = None, [], {}, {}
+            self.geometry, self.recent, self.layouts = None, [], {}
             self.error = str(exc)
 
     def _read(self):
@@ -165,7 +208,7 @@ class WindowState:
     def dumps(self):
         geometry = base64.b64encode(self.geometry).decode('ascii') if self.geometry else ''
         return json.dumps({'version': STATE_VERSION, 'geometry': geometry,
-                           'recent': self.recent, 'tools': _encode_blobs(self.tools),
+                           'recent': self.recent,
                            'layouts': _encode_blobs(self.layouts)}, indent=2, ensure_ascii=False)
 
     def save(self):
@@ -238,7 +281,7 @@ class AppShell(QMainWindow):
         for entry in self.window_state.recent:
             action = menu.addAction(entry_label(entry, self._text))
             action.setToolTip(entry_tooltip(entry))
-            action.setEnabled(entry_available(entry) and self._may_open_recent())
+            action.setEnabled(entry_available(entry) and self._may_open_source())
             action.triggered.connect(lambda _checked=False, e=dict(entry): self._open_recent(e))
         menu.addSeparator()
         menu.addAction(self.act_clear_recent)
@@ -262,7 +305,7 @@ class AppShell(QMainWindow):
         self.window_state.geometry = bytes(self.saveGeometry())
         return self.window_state.save()
 
-    def _may_open_recent(self):
+    def _may_open_source(self):
         return True
 
     def _open_recent(self, entry):

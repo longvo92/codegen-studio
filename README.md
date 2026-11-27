@@ -31,8 +31,8 @@ changes, filtering only proven generator noise: anything unexplained stays a rea
 ## Quick start
 
 1. Download `compare-tool.exe` from [Releases](https://github.com/longvo92/codegen-compare-tool/releases/latest) and open it. No Python is needed.
-2. **File → Open folder…** (or drop a folder or ZIP): Code Check runs at once. Press **Auto Fix** to repair codegen errors.
-3. **File → Open folders…** sets BASELINE and CURRENT to compare; **Export report…** saves the HTML report.
+2. **File → Open…** (or drop a folder or ZIP): Code Check runs at once. Press **Auto Fix** to repair codegen errors.
+3. Fill **Compare with** (a folder, ZIP or Git revision) to compare; **Export report…** saves the HTML report.
 
 Sample inputs are in [tests/fixtures/demo](tests/fixtures/demo).
 

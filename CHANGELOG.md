@@ -7,6 +7,9 @@ All notable changes to this project are documented here. Versions follow
 
 ### Changed
 
+- **One Open… dialog.** **File → Open…** (`Ctrl+O`) replaces Open folder…, Open ZIP… and Open folders…. CURRENT is required; **Compare with** is optional. Each field takes a folder, a ZIP or a Git revision of the folder in the other field, so a folder against `HEAD~1` needs no Git compare. **Previous generation** suggests `HEAD~1`; Swap exchanges the two fields. Recent sources remember these pairs. `Ctrl+Shift+O` is gone.
+- A ZIP given on the command line to the viewer is labelled by its file name, like a dropped one, and the exported report starts beside the ZIP instead of in a temporary folder.
+
 - Old settings files that still have `compare.skip_var_renames` or `compare.exit_zero` load without a warning or banner; the keys are dropped on the next save. Other unknown keys are still an error.
 - **Simpler Settings.** The Report tab and **Settings → Report options…** are gone, as are the **ARXML only** and **Check consistency** checkboxes and the Settings file label; **Import policy file…** sits above the policy editor. The `report.*`, `compare.arxml_only` and `compare.check_consistency` keys and their command-line options are unchanged, and the dialog keeps their values when you Save, Export or Import.
 - **One settings store.** The viewer reads and writes only `settings.yaml`; preferences saved by releases before 2.3 (the old `CodeGen Inspector` store) are no longer imported. Run any 2.3 to 5.x release once to migrate them first.

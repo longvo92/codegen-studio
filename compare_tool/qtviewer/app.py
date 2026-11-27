@@ -11,6 +11,7 @@ import sys
 import tempfile
 import webbrowser
 from copy import deepcopy
+from dataclasses import replace
 from functools import partial
 from html import escape
 from pathlib import Path
@@ -25,7 +26,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog,
                                QTreeWidgetItemIterator,
                                QVBoxLayout, QWidget)
 
-from .. import APP_NAME, filepair, gitsource, theme, zipsource
+from .. import APP_NAME, filepair, sources, theme, zipsource
 from .. import config as app_config_module
 from ..diff_engine import RULES
 from ..messages import Message
@@ -38,9 +39,9 @@ from .diffpane import DiffPane
 from .i18n import Texts
 from .settings import Preferences, SettingsDialog
 from .icons import ACCENT, TINT, app_icon, icon, std_icon
-from .gitpicker import GitComparison, pick_commit, ref_label
-from .pickers import pick_folders
-from .shell import AppShell, folder_entry, folders_entry, git_entry
+from .gitpicker import pick_commit, ref_label
+from .pickers import pick_open
+from .shell import AppShell, entry_to_request, request_to_entry
 from .summary import SummaryPanel
 from .tree import (STATUS, build_nodes, filter_nodes, move_tooltip,
                    status_color)
@@ -90,25 +91,10 @@ def _arxml_include():
     return tuple('*' + ext for ext, rs in RULES.items() if rs in ('arxml', 'a2l'))
 
 
-def _resolve_recent_git(entry):
-    """Rebuild a Git comparison from a Recent sources entry.
-
-    The commits are looked up again rather than trusted: a SHA that rewritten
-    history no longer has fails loudly here, it never compares whatever is
-    there now."""
-    folder = entry['folder']
-    root = gitsource.repo_root(folder, strict=True)
-    if root is None:
-        raise gitsource.GitError('Not a Git work tree: {}'.format(folder))
-    baseline = gitsource.resolve(root, entry['baseline'])
-    current = gitsource.resolve(root, entry['current']) if entry.get('current') else None
-    return GitComparison(folder, root, gitsource.rel_in_repo(root, folder), baseline, current)
-
-
 class MainWindow(AppShell):
     def __init__(self, old=None, new=None, exclude=None, arxml_only=None,
                  theme_name=None, user_rules=None, *, settings=None,
-                 temporary_root=None, app_config=None):
+                 app_config=None):
         super().__init__()
         self._settings_error = ''
         try:
@@ -126,12 +112,12 @@ class MainWindow(AppShell):
         self._compare_name = None
         self._banner_message = ''
         self._state = ('idle', 'Ready')
-        self.old = old
-        self.new = new
-        # what the reviewer opened -- a .zip, not its unpacked temp copy -- so
-        # Recent sources can open the same thing again
-        self._old_origin, self._new_origin = old, new
-        self._git_entry = None
+        # the folders on disk (a ZIP's or a revision's unpacked copy under
+        # _src_temp); what the reviewer named is self._request
+        self.old = None
+        self.new = None
+        self._request = None
+        self._current_display = None   # CURRENT's name for Code Check when it is no plain folder
         compare = self._config['compare']
         if exclude is not None:
             compare['exclude'] = list(exclude)
@@ -150,10 +136,8 @@ class MainWindow(AppShell):
         # scratch for materialised sources this session: git checkouts and
         # unpacked zips both land here, and go together on close
         self._src_temp = None
-        self._git_folder = None
-        self._git_worker = None
-        self._git_report_dir = None
-        self._external_temp = temporary_root
+        self._open_worker = None
+        self._open_previous_state = ('idle', 'Ready')
         self._old_label = None    # what OLD is, when its folder does not say
         self._new_label = None    # ... and CURRENT, when a zip stands in for it
         # one scan, one automatic jump to the first change. Flipping a compare
@@ -293,18 +277,22 @@ class MainWindow(AppShell):
         self._style_widgets()
         self.diff.set_muted_modes([self._MUTE_MODE[s] for s in self._muted_statuses()])
 
-        if self.old and self.new:
-            self._start_scan()
-        elif self.old:
+        if old and new:
+            self.open_sources(sources.OpenRequest(self._launch_spec(new), self._launch_spec(old)))
+        elif old:
             # one folder on the command line: check it, nothing to compare yet
-            self._open_single(self.old)
+            self.open_sources(sources.OpenRequest(self._launch_spec(old)))
         else:
             # no source yet: invite a drag & drop instead of forcing a modal
             # file dialog on the reviewer the moment the app opens. The chip
             # says the tool's state, nothing else: what to do next is on the
             # landing screen in the middle, in bigger type
-            self.diff.show_drop_hint(None)
+            self.diff.show_drop_hint()
             self._set_state('idle', 'Ready')
+
+    @staticmethod
+    def _launch_spec(path):
+        return sources.path_spec(str(path)) or sources.SourceSpec(sources.FOLDER, str(path))
 
     def _switch_workspace(self, index):
         """Bring a view to the front with its own dock layout: the one the
@@ -583,24 +571,16 @@ class MainWindow(AppShell):
         # switch. A QIcon carries baked pixels, so it cannot follow a palette
         # by itself.
         self._icon_actions = []
-        # one CURRENT, checked on its own: no baseline, nothing to compare
-        self.act_open_folder = QAction(self)
-        self._text.bind(self.act_open_folder.setText, 'Open folder…')
-        self.act_open_folder.setShortcut('Ctrl+Shift+O')
-        self._text.bind(self.act_open_folder.setToolTip, 'Open one CURRENT folder and check it.')
-        self.act_open_folder.triggered.connect(self._pick_folder)
-        self.act_open_zip = QAction(self)
-        self._text.bind(self.act_open_zip.setText, 'Open ZIP…')
-        self._text.bind(self.act_open_zip.setToolTip, 'Open one CURRENT ZIP and check it.')
-        self.act_open_zip.triggered.connect(self._pick_zip)
+        # one dialog for every way in: CURRENT, and optionally what to compare it with
         self.act_open = QAction(std_icon(self, QStyle.SP_DirOpenIcon), '', self)
-        self._text.bind(self.act_open.setText, 'Open folders…')
+        self._text.bind(self.act_open.setText, 'Open…')
         self.act_open.setShortcut('Ctrl+O')
         self._text.bind(self.act_open.setToolTip,
-                        'Choose the BASELINE and CURRENT folders — or drop them straight onto the window')
-        self.act_open.triggered.connect(self._pick_folders)
+                        'Check a folder or ZIP — add Compare with to compare it with another '
+                        'folder, ZIP or Git revision. Dropping them onto the window works too.')
+        self.act_open.triggered.connect(self._pick_sources)
 
-        # a way in of its own, not a follow-up to Open folders: this one asks
+        # a way in of its own, not a follow-up to Open…: this one asks
         # for ONE folder -- the one being reviewed -- and takes the other side
         # from the repository that folder already sits in
         self.act_git = QAction(icon('git-commit'), '', self)
@@ -761,7 +741,7 @@ class MainWindow(AppShell):
         """File, View, Settings and Help: every command and setting has
         one home in the menu bar. The toolbars keep only what a compare needs
         under the reviewer's hand."""
-        self._add_menu('File', (self.act_open_folder, self.act_open_zip, self.act_open, self.act_git,
+        self._add_menu('File', (self.act_open, self.act_git,
                                 self._make_recent_menu(), None,
                                 self.act_export, None, self.act_quit))
         self._add_menu('View', (self.act_view_check, self.act_view_compare, None,
@@ -779,7 +759,7 @@ class MainWindow(AppShell):
         self._sync_menu_checks()
 
     def _build_toolbar(self, tree_box):
-        # Open folders, Git compare and Export live in the File menu only; the
+        # Open, Git compare and Export live in the File menu only; the
         # one toolbar left carries the compare rules, under the Files tree
         self.compare_toolbar = QToolBar('Compare', tree_box)
         self.compare_toolbar.setMovable(False)
@@ -788,7 +768,7 @@ class MainWindow(AppShell):
         tree_box.layout().addWidget(self.compare_toolbar)
         self.compare_toolbar.addAction(self.show_comment)
         self.compare_toolbar.addAction(self.show_unimportant)
-        self._source_actions = (self.act_open_folder, self.act_open_zip, self.act_open, self.act_git,
+        self._source_actions = (self.act_open, self.act_git,
                                 self.show_comment, self.show_unimportant)
 
     def _compare_toggle(self, label, glyph, checked, tooltip):
@@ -829,14 +809,12 @@ class MainWindow(AppShell):
         return b
 
     def _temporary_source(self, path):
-        if not path:
+        """True for a folder under the session scratch (an unpacked ZIP or a Git
+        snapshot): Auto Fix never writes into it."""
+        if not path or not self._src_temp:
             return False
-        roots = [self._src_temp, self._external_temp]
-        check = getattr(self, 'code_check', None)
-        if check and check.worker and check.worker._temp:
-            roots.append(check.worker._temp.name)
         try:
-            return any(self._paths_overlap(path, root) for root in roots if root)
+            return self._paths_overlap(path, self._src_temp)
         except (OSError, RuntimeError, ValueError):
             return True
 
@@ -852,7 +830,7 @@ class MainWindow(AppShell):
     def _may_write_arxml(self):
         """Auto Fix and Undo write only while nothing else reads CURRENT."""
         check = getattr(self, 'code_check', None)
-        return not (self._git_worker is not None or (self.worker and self.worker.isRunning())
+        return not (self._open_worker is not None or (self.worker and self.worker.isRunning())
                     or (check is not None and (check.is_running() or check.writing))
                     or getattr(self, '_close_pending', False))
 
@@ -902,7 +880,7 @@ class MainWindow(AppShell):
             check.resume_recheck()   # the write's recheck waited for the close
             check._refresh_fix()
             return
-        if running or self._git_worker is not None:
+        if running or self._open_worker is not None:
             # Keep source directories and QThreads alive until their reads finish.
             event.ignore()
             if not getattr(self, '_close_pending', False):
@@ -922,77 +900,32 @@ class MainWindow(AppShell):
         super().closeEvent(event)
 
 
-    # --- folder selection ---
+    # --- opening sources: one path for the dialog, drops, Recent, Git compare and launch ---
 
-    def _pick_folders(self):
-        # never swap the pair under a running compare: its results would
+    def _pick_sources(self):
+        # never swap the sources under a running compare: its results would
         # land under the new labels, and Code Check would check another CURRENT
-        if not self._may_open_recent():
+        if not self._may_open_source():
             return
-        # both sides in one dialog, prefilled: changing only one of them was
-        # two native dialogs' worth of clicking, the second of which just
-        # re-picked the folder that was already right
-        picked = pick_folders(self, self.old, self.new)
+        request = pick_open(self, self._request, self.window_state.recent)
         self._front()  # closing a native dialog can leave the window behind others
+        if request is not None:
+            self.open_sources(request)
+
+    def _pick_commit(self):
+        if not self._may_open_source():
+            return
+        current = self._request.current if self._request else None
+        start = current.path if current is not None and current.kind != sources.ZIP else None
+        picked = pick_commit(self, start)
+        self._front()
         if picked is None:
             return
-        old, new = picked
-        # Findings first: Compare is one view switch away
-        self._show_workspace(CHECK_VIEW)
-        # a side may be a .zip typed or browsed to: _use_source unpacks it and
-        # labels the side, or clears the label for a plain folder
-        if not (self._use_source('old', old) and self._use_source('new', new)):
-            return
-        self._start_scan()
-
-    def _pick_folder(self):
-        if not self._may_open_recent():
-            return
-        path = QFileDialog.getExistingDirectory(self, self._text('Open folder…'),
-                                                self.code_check.source_path or '')
-        self._front()
-        if path:
-            self._open_single(path)
-
-    def _pick_zip(self):
-        if not self._may_open_recent():
-            return
-        path, _ = QFileDialog.getOpenFileName(self, self._text('Open ZIP…'), '',
-                                              self._text('ZIP archives (*.zip);;All files (*)'))
-        self._front()
-        if path:
-            self._open_single(path)
-
-    def _open_single(self, path):
-        """One CURRENT folder or ZIP: Code Check runs on it, Compare has
-        nothing to compare and shows its landing hint."""
-        if not self._may_open_recent():
-            return
-        path = str(Path(path).resolve())
-        self.old = self.new = None
-        self._old_origin = self._new_origin = None
-        self._old_label = self._new_label = None
-        self._git_entry = None
-        self._compare_name = None
-        self._raw_results = {}
-        self.results = {}
-        self.tree.clear()
-        self.summary.set_results({})
-        self.diff.clear()
-        self.diff.set_old_label(None)
-        self.diff.set_new_label(None)
-        self.diff.show_drop_hint(None)
-        self.counts_label.clear()
-        self.act_export.setEnabled(False)
-        # a "rescan" banner belongs to the comparison that is gone
-        self.banner.setVisible(False)
-        self._banner_message = ''
-        self._set_state('idle', 'Ready')
-        self._show_workspace(CHECK_VIEW)
-        self.code_check.set_source(path)
-        if not self._temporary_source(path) and not self._remember_source(folder_entry(path)):
-            self.statusBar().showMessage(self._text('Recent sources could not be saved.'), 5000)
-        self._update_title()
+        folder = picked.folder
+        current = (sources.SourceSpec(sources.GIT, folder, picked.current.sha) if picked.current
+                   else sources.SourceSpec(sources.FOLDER, folder))
+        self.open_sources(sources.OpenRequest(
+            current, sources.SourceSpec(sources.GIT, folder, picked.baseline.sha)))
 
     def _run_all(self):
         """Toolbar Run: check the current source again, and compare again
@@ -1007,7 +940,7 @@ class MainWindow(AppShell):
         act = getattr(self, 'act_run', None)
         if act is not None:
             act.setEnabled(bool(self.code_check.source_path or (self.old and self.new))
-                           and not self._arxml_writing() and self._git_worker is None
+                           and not self._arxml_writing() and self._open_worker is None
                            and not self.code_check.is_running()
                            and not (self.worker and self.worker.isRunning()))
 
@@ -1016,7 +949,7 @@ class MainWindow(AppShell):
         self.raise_()
         self.activateWindow()
 
-    # --- drag & drop: drop the two folders (or .zip artifacts) onto the window ---
+    # --- drag & drop: drop one folder or ZIP to check it, two to compare them ---
 
     @staticmethod
     def _droppable(event):
@@ -1033,7 +966,7 @@ class MainWindow(AppShell):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        if self._git_worker or self._arxml_writing():
+        if not self._may_open_source():
             event.ignore()
             return
         paths = self._droppable(event)
@@ -1041,124 +974,141 @@ class MainWindow(AppShell):
             return
         event.acceptProposedAction()
         self._front()
-        if len(paths) == 1:
-            # one folder or ZIP: Open folder -- check it, nothing to compare
-            self._open_single(paths[0])
-            return
-        # two: Open folders -- BASELINE, CURRENT in drop order
-        if (self.worker and self.worker.isRunning()) or not (
-                self._use_source('old', paths[0]) and self._use_source('new', paths[1])):
-            return  # a zip failed to open; the message said why
-        self._show_workspace(CHECK_VIEW)
-        self._start_scan()
+        specs = [self._launch_spec(path) for path in paths]
+        if len(specs) == 1:
+            # one folder or ZIP: check it, nothing to compare
+            self.open_sources(sources.OpenRequest(specs[0]))
+        else:
+            # two: BASELINE, CURRENT in drop order
+            self.open_sources(sources.OpenRequest(specs[1], specs[0]))
 
-    # --- comparing against a commit or a zip ---
-    #
-    # Git snapshots and ZIPs supply directories to the ordinary compare scan.
-
-    def _extract_zip(self, path):
-        """Unpack a dropped zip into the session temp, busy cursor up. Returns
-        the content folder, or None (with a message shown) when it will not
-        open -- loud, never a silent empty folder that reads as a clean
-        compare."""
-        if self._src_temp is None:
-            self._src_temp = tempfile.mkdtemp(prefix='codegen-compare-src-')
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        QApplication.processEvents()  # let the cursor change before the unzip
-        try:
-            return str(zipsource.extract(path, self._src_temp))
-        except zipsource.ZipError as e:
-            QMessageBox.critical(self, self._text('Zip could not be opened'), str(e))
-            return None
-        finally:
-            QApplication.restoreOverrideCursor()
-
-    def _use_source(self, side, path):
-        """Assign ``path`` -- a folder or a ``.zip`` -- to 'old' or 'new'. A zip
-        is unpacked and the side labelled by its file name (the temp path names
-        nothing); a folder clears any label. False when a zip failed to open."""
-        if zipsource.is_zip(path):
-            folder = self._extract_zip(path)
-            if folder is None:
+    def open_sources(self, request, *, compare_name=None):
+        """Open CURRENT (and compare it with BASELINE when given). The one way a
+        source enters the window. ZIP and Git sources are unpacked on a worker;
+        a failure leaves the previous sources and results untouched. Returns
+        False when it was refused or failed before starting."""
+        if not self._may_open_source():
+            return False
+        specs = [request.current] + ([request.baseline] if request.baseline else [])
+        if all(spec.kind == sources.FOLDER for spec in specs):
+            try:
+                resolved = [sources.resolve(spec, None) for spec in specs]
+            except sources.SourceError as exc:
+                self._open_failed(request, exc)
                 return False
-            label, tip = Path(path).name, str(path)
-        else:
-            folder, label, tip = str(path), None, None
-        if side == 'old':
-            self.old, self._old_label = folder, label
-            self._old_origin = str(path)
-            self.diff.set_old_label(label, tip)
-        else:
-            self.new, self._new_label = folder, label
-            self._new_origin = str(path)
-            self._git_report_dir = None
-            self.diff.set_new_label(label, tip)
-        self._git_entry = None
-        return True
-
-    def _pick_commit(self):
-        if self._git_worker or self._arxml_writing() or (self.worker and self.worker.isRunning()):
-            return
-        start = self.new if self.new and not self._temporary_source(self.new) else self._git_folder
-        picked = pick_commit(self, start)
-        self._front()
-        if picked is not None:
-            self._show_workspace(CHECK_VIEW)
-            self._prepare_git_comparison(picked)
-
-    def _prepare_git_comparison(self, picked=None, *, recent=None):
-        """Export the Git snapshots on a worker: either the pair the picker
-        returned, or a Recent sources entry resolved again on that worker."""
+            self._apply_open(request, resolved, compare_name)
+            return True
         if self._src_temp is None:
             self._src_temp = tempfile.mkdtemp(prefix='codegen-compare-src-')
         scratch = self._src_temp
-        self._git_folder = picked.folder if picked is not None else recent['folder']
-        self._git_previous_state = self._state
-        self._set_state('busy', 'Preparing Git snapshots…')
+        self._open_previous_state = self._state
+        self._set_state('busy', 'Opening sources…')
 
-        def prepare():
-            chosen = picked if picked is not None else _resolve_recent_git(recent)
-            old = gitsource.export(chosen.root, chosen.baseline.sha, chosen.sub, scratch)
-            new = (gitsource.export(chosen.root, chosen.current.sha, chosen.sub, scratch)
-                   if chosen.current else Path(chosen.folder))
-            if not new.is_dir():
-                raise gitsource.GitError('Working tree folder no longer exists: {}'.format(new))
-            return chosen, str(old), str(new)
+        def task():
+            return [sources.resolve(spec, scratch) for spec in specs]
 
-        self._git_worker = TaskWorker(prepare, self)
-        self._git_worker.finished.connect(self._git_prepared)
-        self._git_worker.start()
+        worker = TaskWorker(task, self)
+        self._open_worker = worker
+        worker.finished.connect(lambda: self._opened(request, compare_name))
+        worker.start()
         self._refresh_repair_buttons()
+        return True
 
-    def _git_prepared(self):
-        worker = self._git_worker
-        self._git_worker = None
+    def _opened(self, request, compare_name):
+        worker = self._open_worker
+        self._open_worker = None
         worker.deleteLater()
         if getattr(self, '_close_pending', False):
             QTimer.singleShot(0, self.close)
             return
         self._refresh_repair_buttons()
         if worker.error is not None:
-            self._set_state(*self._git_previous_state)
-            QMessageBox.critical(self, self._text('Git comparison failed'), str(worker.error))
+            self._set_state(*self._open_previous_state)
+            self._open_failed(request, worker.error)
             return
+        self._apply_open(request, worker.result, compare_name)
 
-        picked, self.old, self.new = worker.result
-        self._old_origin = self._new_origin = None
-        self._git_entry = git_entry(picked.folder, picked.baseline.sha,
-                                    picked.current.sha if picked.current else None)
-        self._git_report_dir = Path(picked.folder).parent if picked.current else None
-        self._old_label, tip = self._git_label(picked.baseline)
-        self.diff.set_old_label(self._old_label, tip)
-        if picked.current:
-            self._new_label, tip = self._git_label(picked.current)
-            self.diff.set_new_label(self._new_label, tip)
+    def _open_failed(self, request, error):
+        side = ''
+        spec = getattr(error, 'spec', None)
+        if request.baseline is not None and spec is not None:
+            side = '{}: '.format(self._text('BASELINE' if spec == request.baseline else 'CURRENT'))
+        reason = error.reason if isinstance(error, sources.SourceError) else str(error)
+        QMessageBox.critical(self, self._text('Source could not be opened'), side + reason)
+
+    def _source_label(self, spec, resolved, other):
+        """``(label, shown, tooltip)`` for a side whose folder does not say
+        what it is: a ZIP by its file name, a revision by its commit, the
+        working tree when the other side is a revision of it. ``label`` is
+        what the exported report says, ``shown`` what the pane shows. Plain
+        folders have none."""
+        if spec.kind == sources.ZIP:
+            name = Path(spec.path).name
+            return name, name, spec.path
+        if spec.kind == sources.GIT:
+            label, tip = self._git_label(resolved.commit)
+            return label, label, tip
+        if other is not None and other.kind == sources.GIT:
+            name = Path(spec.path).name
+            return ('Working tree · {}'.format(name), self._text('Working tree · {}', name),
+                    self._text('Includes uncommitted changes in {}', spec.path))
+        return None, None, None
+
+    @staticmethod
+    def _pinned(spec, resolved):
+        """The spec with a Git revision replaced by its full commit, so Recent
+        sources replay the same commit."""
+        if spec.kind == sources.GIT:
+            return replace(spec, rev=resolved.commit.sha)
+        return spec
+
+    def _apply_open(self, request, resolved, compare_name):
+        """On the GUI thread: the sources are folders now. Reset what the
+        previous sources left, then take the new ones."""
+        current = resolved[0]
+        baseline = resolved[1] if request.baseline is not None else None
+        self._request = request
+        self.old = str(baseline.root) if baseline else None
+        # one CURRENT is only checked: the Compare view has nothing to compare
+        self.new = str(current.root) if baseline else None
+        self._compare_name = None
+        self._raw_results = {}
+        self.results = {}
+        self.tree.clear()
+        self.summary.set_results({})
+        self.diff.clear()
+        self.counts_label.clear()
+        self.act_export.setEnabled(False)
+        # a "rescan" banner belongs to the comparison that is gone
+        self.banner.setVisible(False)
+        self._banner_message = ''
+        self._set_state('idle', 'Ready')
+        base_spec = request.baseline
+        self._old_label, old_shown, old_tip = (self._source_label(base_spec, baseline, request.current)
+                                               if baseline else (None, None, None))
+        self._new_label, new_shown, new_tip = self._source_label(request.current, current, base_spec)
+        self.diff.set_old_label(old_shown, old_tip)
+        self.diff.set_new_label(new_shown, new_tip)
+        spec = request.current
+        self._current_display = (None if spec.kind == sources.FOLDER else
+                                 spec.path if spec.kind == sources.ZIP else
+                                 '{} @ {} ({})'.format(Path(spec.path).as_posix(), spec.rev,
+                                                       current.commit.sha[:12]))
+        self._show_workspace(CHECK_VIEW)
+        pinned = replace(request, current=self._pinned(request.current, current),
+                         baseline=(self._pinned(request.baseline, baseline) if baseline else None))
+        try:
+            remembered = self._remember_source(request_to_entry(pinned))
+        except ValueError:
+            remembered = True   # a pair no Recent entry can describe: nothing to remember
+        if not remembered:
+            self.statusBar().showMessage(self._text('Recent sources could not be saved.'), 5000)
+        if baseline:
+            self._start_scan(compare_name=compare_name or Path(spec.path).name or spec.path)
         else:
-            self._new_label = 'Working tree · {}'.format(Path(picked.folder).name)
-            self.diff.set_new_label(
-                self._text('Working tree · {}', Path(picked.folder).name),
-                self._text('Includes uncommitted changes in {}', picked.folder))
-        self._start_scan(compare_name=Path(picked.folder).name)
+            self.diff.show_drop_hint()
+            self.code_check.set_source(str(current.root), display=self._current_display)
+        self._update_title()
 
     @staticmethod
     def _git_label(commit):
@@ -1185,14 +1135,13 @@ class MainWindow(AppShell):
         return tuple(muted)
 
     def _start_scan(self, *, compare_name=None, check=True):
-        if not (self.old and self.new) or self._arxml_writing() or self._git_worker:
+        if not (self.old and self.new) or self._arxml_writing() or self._open_worker:
             return
         if check:
             # Code Check runs on CURRENT beside every compare
-            self.code_check.set_source(self.new)
+            self.code_check.set_source(self.new, display=self._current_display)
         if self.worker and self.worker.isRunning():
             return
-        self._remember_current_sources()
         self.banner.setVisible(False)
         self._banner_message = ''
         self.tree.clear()
@@ -1221,31 +1170,14 @@ class MainWindow(AppShell):
         self.worker.start()
         self._refresh_repair_buttons()
 
-    def _remember_current_sources(self):
-        entry = self._git_entry
-        if entry is None:
-            old, new = self._old_origin, self._new_origin
-            # an unpacked temp copy cannot be opened again next session
-            if not (old and new) or self._temporary_source(old) or self._temporary_source(new):
-                return
-            entry = folders_entry(old, new)
-        if not self._remember_source(entry):
-            self.statusBar().showMessage(self._text('Recent sources could not be saved.'), 5000)
-
-    def _may_open_recent(self):
-        return not (self._git_worker is not None or self._arxml_writing()
+    def _may_open_source(self):
+        check = getattr(self, 'code_check', None)
+        return not (self._open_worker is not None or self._arxml_writing()
+                    or (check is not None and check.is_running())
                     or (self.worker is not None and self.worker.isRunning()))
 
     def _open_recent(self, entry):
-        if not self._may_open_recent():
-            return
-        self._show_workspace(CHECK_VIEW)
-        if entry['kind'] == 'folder':
-            self._open_single(entry['path'])
-        elif entry['kind'] == 'git':
-            self._prepare_git_comparison(recent=entry)
-        elif self._use_source('old', entry['old']) and self._use_source('new', entry['new']):
-            self._start_scan()
+        self.open_sources(entry_to_request(entry))
 
     def _on_progress(self, done, total, rel):
         self.progress.setRange(0, max(total, 1))
@@ -1336,7 +1268,7 @@ class MainWindow(AppShell):
         """
         if self._arxml_writing() or not self._raw_results:
             return
-        report_dir = self._git_report_dir or Path(self.new).parent
+        report_dir = Path(self._request.current.path).parent
         default = str(report_dir / default_report_name(self.arxml_only))
         out, _sel = QFileDialog.getSaveFileName(
             self, self._text('Export HTML report'), default, self._text('HTML report (*.html)'))
@@ -1703,8 +1635,7 @@ def _taskbar_identity():
 
 
 def run_viewer(old=None, new=None, exclude=None, arxml_only=None,
-               theme_name=None, user_rules=None, *, temporary_root=None,
-               app_config=None):
+               theme_name=None, user_rules=None, *, app_config=None):
     app = QApplication.instance()
     owns = app is None
     if owns:
@@ -1712,7 +1643,7 @@ def run_viewer(old=None, new=None, exclude=None, arxml_only=None,
         app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     win = MainWindow(old, new, exclude, arxml_only, theme_name, user_rules,
-                     temporary_root=temporary_root, app_config=app_config)
+                     app_config=app_config)
     app.setWindowIcon(app_icon())
     win.show()
     return app.exec() if owns else 0
