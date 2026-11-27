@@ -163,6 +163,65 @@ def save(path, config):
                       parents=True)
 
 
+RECOVERY_REQUIRED = 'Import a valid config or restore defaults before saving.'
+
+
+class SettingsStore:
+    """The personal settings file and the settings in use.
+
+    ``config`` is what the program runs with; a launch may override parts of
+    it in memory (``--exclude``, ``--theme``...). ``recovering`` is set when
+    the file could not be loaded: ``config`` holds defaults and the unreadable
+    file is only replaced by an explicit ``save(..., recover=True)``. Qt-free,
+    so the CLI and the viewer share it.
+    """
+
+    def __init__(self, path=None, *, recovering=False):
+        self.path = settings_path() if path is None else Path(path)
+        self.recovering = recovering
+        if recovering or not self.path.exists():
+            self.config = defaults()
+        else:
+            self.config = load(self.path)
+
+    def _write(self, config, recover=False):
+        if self.recovering and not recover:
+            raise ValueError(RECOVERY_REQUIRED)
+        save(self.path, config)
+        self.recovering = False
+
+    def save(self, config, *, recover=False):
+        """Write ``config`` and make it the settings in use. A refused or
+        failed write raises and leaves ``self.config`` as it was."""
+        value = validate(deepcopy(config))
+        self._write(value, recover)
+        self.config = value
+
+    def stored(self):
+        """The settings as saved in the file (defaults when there is none or
+        the store is recovering), without any launch override. Raises
+        ``ValueError`` and the like when the file cannot be read."""
+        if self.recovering or not self.path.exists():
+            return defaults()
+        return load(self.path)
+
+    def save_section(self, section, values):
+        """Persist ``values`` into one section of the file and nothing else.
+
+        The file is read again first, so launch overrides held only in memory
+        are never written back by a quick toggle. False when nothing could be
+        written; the settings in use change only on success.
+        """
+        try:
+            stored = load(self.path) if self.path.exists() else defaults()
+            stored[section].update(values)
+            self._write(stored)
+        except (OSError, UnicodeError, ValueError):
+            return False
+        self.config[section].update(values)
+        return True
+
+
 def compile_rules(config):
     from .userrules import _parse_rule
     return tuple(_parse_rule(item, []) for item in config['compare']['custom_rules'])

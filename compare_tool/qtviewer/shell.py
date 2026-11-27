@@ -12,14 +12,13 @@ import json
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QSettings
+from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMainWindow, QMenu
 
 STATE_FILE = 'window-state.json'
 STATE_VERSION = 1
 MAX_RECENT = 8
-_QSETTINGS_KEY = 'window/state'
 
 
 def _normal(path):
@@ -107,14 +106,12 @@ def _encode_blobs(blobs):
 class WindowState:
     """Geometry plus recent sources, persisted per settings store.
 
-    A YAML store writes a JSON sidecar next to its file; a ``QSettings`` store
-    keeps one JSON value under its own key; anything else (test doubles) keeps
-    the state in memory only.
+    A settings store with a file writes a JSON sidecar next to it; without a
+    path the state stays in memory only.
     """
 
-    def __init__(self, path=None, qsettings=None):
+    def __init__(self, path=None):
         self.path = Path(path) if path is not None else None
-        self._qsettings = qsettings
         self.geometry = None
         self.recent = []
         self.tools = {}   # tool window key -> geometry
@@ -127,8 +124,6 @@ class WindowState:
         path = getattr(store, 'path', None)
         if isinstance(path, Path):
             return cls(path=path.with_name(STATE_FILE))
-        if isinstance(store, QSettings):
-            return cls(qsettings=store)
         return cls()
 
     def _load(self):
@@ -155,9 +150,6 @@ class WindowState:
     def _read(self):
         if self.path is not None:
             return self.path.read_text(encoding='utf-8') if self.path.exists() else None
-        if self._qsettings is not None:
-            value = self._qsettings.value(_QSETTINGS_KEY, None)
-            return value if isinstance(value, str) and value else None
         return None
 
     def add_recent(self, entry):
@@ -185,10 +177,6 @@ class WindowState:
                 tmp = self.path.with_name(self.path.name + '.tmp')
                 tmp.write_text(self.dumps(), encoding='utf-8')
                 os.replace(tmp, self.path)
-            elif self._qsettings is not None:
-                self._qsettings.setValue(_QSETTINGS_KEY, self.dumps())
-                self._qsettings.sync()
-                return self._qsettings.status() == QSettings.Status.NoError
         except (OSError, UnicodeError, ValueError):
             return False
         self.error = ''

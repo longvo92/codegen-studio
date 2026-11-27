@@ -10,7 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QThread, QTimer, Signal
 
 from .. import zipsource
-from ..consistency import current_tree_check, load_checker_config
+from ..consistency import current_tree_check
 from ..scanner import scan
 
 _gc_timer = None
@@ -90,20 +90,16 @@ class CodeCheckWorker(_Worker):
     done = Signal(object, str)
     failed = Signal(str)
 
-    def __init__(self, source, config_path='', exclude=(),
-                 ignore_regex='', parent=None, *, config=None):
+    def __init__(self, source, config, exclude=(), ignore_regex='', parent=None):
         super().__init__(parent)
         self.source = source
-        self.config_path = config_path
+        self.config = config   # the checker policy dictionary
         self.exclude = tuple(exclude)
         self.ignore_regex = ignore_regex
         self._temp = None
-        self.config = config
 
     def run(self):
         try:
-            if self.config is None:
-                self.config = load_checker_config(Path(self.config_path) if self.config_path else None)
             root = Path(self.source)
             if not root.is_dir():
                 if not zipsource.is_zip(root):

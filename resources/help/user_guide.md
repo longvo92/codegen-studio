@@ -43,7 +43,7 @@ packages, and forbidden function calls. It does not expand macros or check BSW i
 **Settings → Code Check policy…** holds the policy: forbidden prefixes and functions, NVM/DEM packages,
 the severity of each rule (`fail`, `warn`, `skip`, `off`), function mappings and scoped exceptions.
 Under **Scope**, enter excluded file globs (one per line) and an ignored-port regex. **Save** reruns
-the check. A policy file can be imported from the same dialog; see [checker-policy.yaml](https://github.com/longvo92/codegen-compare-tool/blob/main/examples/checker-policy.yaml).
+the check. **Import policy file…** loads a YAML or JSON policy into the editor; see [checker-policy.yaml](https://github.com/longvo92/codegen-compare-tool/blob/main/examples/checker-policy.yaml).
 
 ## Auto Fix
 
@@ -92,8 +92,8 @@ much of a file is not applied and the file stays a real change.
 
 ## Settings and layout
 
-- **Settings → Settings…** holds language (English or Tiếng Việt), theme, the report theme and portable YAML
-  import/export. Import edits a draft; **Save** applies and remembers it, **Cancel** discards it.
+- **Settings → Settings…** holds language (English or Tiếng Việt), theme and portable YAML import/export.
+  Report options are set in the YAML file or on the command line (see the CLI reference). Import edits a draft; **Save** applies and remembers it, **Cancel** discards it.
   **Settings → Language** and **Theme** also switch at once.
 - Every panel can be closed, moved or shown from **View**. Each view keeps its own layout;
   **View → Reset layout** restores the current view's default.

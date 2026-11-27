@@ -8,6 +8,8 @@ All notable changes to this project are documented here. Versions follow
 ### Changed
 
 - Old settings files that still have `compare.skip_var_renames` or `compare.exit_zero` load without a warning or banner; the keys are dropped on the next save. Other unknown keys are still an error.
+- **Simpler Settings.** The Report tab and **Settings → Report options…** are gone, as are the **ARXML only** and **Check consistency** checkboxes and the Settings file label; **Import policy file…** sits above the policy editor. The `report.*`, `compare.arxml_only` and `compare.check_consistency` keys and their command-line options are unchanged, and the dialog keeps their values when you Save, Export or Import.
+- **One settings store.** The viewer reads and writes only `settings.yaml`; preferences saved by releases before 2.3 (the old `CodeGen Inspector` store) are no longer imported. Run any 2.3 to 5.x release once to migrate them first.
 
 ## [5.0.0] — 2026-11-25
 

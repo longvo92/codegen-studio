@@ -15,11 +15,12 @@ from compare_tool import theme
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 try:
-    from PySide6.QtCore import QSettings, Qt
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QDialog
 
     from compare_tool.qtviewer.app import MainWindow
-    from compare_tool.qtviewer.settings import SettingsDialog, YamlSettings
+    from compare_tool.config import SettingsStore
+    from compare_tool.qtviewer.settings import SettingsDialog
     from compare_tool.qtviewer.shell import (MAX_RECENT, STATE_FILE, WindowState,
                                              entry_available, folders_entry, git_entry)
     HAVE_QT = True
@@ -56,13 +57,13 @@ class TestWindowState(unittest.TestCase):
         settings = self.dir / 'settings.yaml'
         app_config.save(settings, app_config.defaults())
         portable = settings.read_bytes()
-        state = WindowState.for_store(YamlSettings(settings))
+        state = WindowState.for_store(SettingsStore(settings))
         self.assertEqual(state.path, self.dir / STATE_FILE)
         state.geometry = b'\x01\x02geometry'
         state.add_recent(folders_entry(self.dir / 'old', self.dir / 'new'))
         self.assertTrue(state.save())
         self.assertEqual(settings.read_bytes(), portable)  # no local paths in the portable config
-        again = WindowState.for_store(YamlSettings(settings))
+        again = WindowState.for_store(SettingsStore(settings))
         self.assertEqual(again.geometry, b'\x01\x02geometry')
         self.assertEqual(again.recent, state.recent)
         self.assertEqual(again.error, '')
@@ -138,14 +139,8 @@ class TestWindowState(unittest.TestCase):
             encoding='utf-8')
         self.assertEqual(WindowState(path).recent, [good])
 
-    def test_qsettings_and_memory_backends(self):
-        store = QSettings(str(self.dir / 'viewer.ini'), QSettings.IniFormat)
-        state = WindowState.for_store(store)
-        state.add_recent(folders_entry('a', 'b'))
-        self.assertTrue(state.save())
-        self.assertEqual(WindowState.for_store(QSettings(str(self.dir / 'viewer.ini'),
-                                                         QSettings.IniFormat)).recent, state.recent)
-        memory = WindowState.for_store(Mock(value=lambda _key, default: default))
+    def test_memory_backend(self):
+        memory = WindowState.for_store(Mock(path=None))
         memory.add_recent(folders_entry('a', 'b'))
         self.assertTrue(memory.save())
         self.assertIsNone(memory.path)
@@ -176,7 +171,7 @@ class TestShellWindow(unittest.TestCase):
         app_config.save(self.path, app_config.defaults())
 
     def window(self, *args, **kwargs):
-        kwargs.setdefault('settings', YamlSettings(self.path))
+        kwargs.setdefault('settings', SettingsStore(self.path))
         win = MainWindow(*args, **kwargs)
         win.setAttribute(Qt.WA_DontShowOnScreen, True)
         win.show()
@@ -258,11 +253,10 @@ class TestShellWindow(unittest.TestCase):
             return QDialog.Rejected
 
         with mock.patch.object(SettingsDialog, 'exec', record):
-            for action in (win.act_settings, win.act_settings_check,
-                           win.act_settings_compare, win.act_settings_report):
+            for action in (win.act_settings, win.act_settings_check, win.act_settings_compare):
                 action.trigger()
-        self.assertEqual(seen, ['General', 'Code Check', 'Compare', 'Report'])
-        dialog = SettingsDialog(win, win._prefs, win._text, config=win._config)
+        self.assertEqual(seen, ['General', 'Code Check', 'Compare'])
+        dialog = SettingsDialog(win, win._config, win._text)
         self.addCleanup(dialog.deleteLater)
         self.assertFalse(hasattr(dialog, 'hide_identical'))  # one home: View > Hide identical
 

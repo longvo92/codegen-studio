@@ -154,13 +154,13 @@ def test_frozen_auto_fix_includes_lxml(codegen_layout):
 def _window(tmp_path, name):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
-    from PySide6.QtCore import QSettings
+    from compare_tool.config import SettingsStore
     from PySide6.QtWidgets import QApplication
 
     from compare_tool.qtviewer.app import MainWindow
 
     app = QApplication.instance() or QApplication([])
-    window = MainWindow(settings=QSettings(str(tmp_path / name), QSettings.IniFormat))
+    window = MainWindow(settings=SettingsStore(tmp_path / (name + ".yaml")))
     window.show()
     page = window.code_check
 

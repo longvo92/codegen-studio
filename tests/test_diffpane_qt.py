@@ -7,7 +7,8 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+
+from qtsupport import temp_store
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -379,7 +380,7 @@ class TestZipAsSource(unittest.TestCase):
     def _window(self):
         from compare_tool.qtviewer.app import MainWindow
         self.app = _app()
-        win = MainWindow(settings=Mock(value=lambda _, default: default))
+        win = MainWindow(settings=temp_store(self))
         win.resize(1200, 700)
         win.setAttribute(Qt.WA_DontShowOnScreen, True)
         win.show()
@@ -436,7 +437,7 @@ class TestQuickChangesJump(unittest.TestCase):
     def _window(self, old, new):
         from compare_tool.qtviewer.app import MainWindow
         self.app = _app()
-        win = MainWindow(str(old), str(new), settings=Mock(value=lambda _, default: default))
+        win = MainWindow(str(old), str(new), settings=temp_store(self))
         win.resize(1400, 800)
         win.setAttribute(Qt.WA_DontShowOnScreen, True)
         win.show()
@@ -697,7 +698,7 @@ class TestWindowLevelNavigation(unittest.TestCase):
         from compare_tool.qtviewer.app import MainWindow
         self.app = _app()
         self.win = MainWindow(str(DEMO / 'old'), str(DEMO / 'new'),
-                         settings=Mock(value=lambda _, default: default))
+                         settings=temp_store(self))
         self.win.resize(1400, 800)
         self.win.setAttribute(Qt.WA_DontShowOnScreen, True)
         self.win.show()
@@ -1052,7 +1053,7 @@ class TestThemeSwitch(unittest.TestCase):
         self.app = _app()
         self.addCleanup(theme.set_current, theme.DEFAULT)
         self.win = MainWindow(str(DEMO / 'old'), str(DEMO / 'new'),
-                              theme_name=theme.DARK, settings=Mock(value=lambda _, default: default))
+                              theme_name=theme.DARK, settings=temp_store(self))
         self.win.resize(1200, 800)
         self.win.setAttribute(Qt.WA_DontShowOnScreen, True)
         self.win.show()
@@ -1072,7 +1073,7 @@ class TestThemeSwitch(unittest.TestCase):
         from compare_tool.qtviewer.app import MainWindow
         win = MainWindow(str(DEMO / 'old'), str(DEMO / 'new'),
                          theme_name=self.theme.LIGHT,
-                         settings=Mock(value=lambda _, default: default))
+                         settings=temp_store(self))
         self.addCleanup(win.close)
         self.assertEqual(self.theme.current(), self.theme.LIGHT)
 

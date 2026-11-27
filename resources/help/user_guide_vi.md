@@ -42,8 +42,8 @@ gọi hàm bị cấm. Không expand macro và không kiểm tra tích hợp BSW
 
 **Cài đặt → Policy Code Check…** chứa policy: prefix và hàm bị cấm, Package NVM/DEM, severity của từng rule
 (`fail`, `warn`, `skip`, `off`), ánh xạ hàm và exception theo phạm vi. Trong **Phạm vi**, nhập glob loại trừ
-(mỗi dòng một mẫu) và regex bỏ qua Port. **Lưu** sẽ chạy lại check. Có thể nhập file policy từ cùng hộp
-thoại; xem [checker-policy.yaml](https://github.com/longvo92/codegen-compare-tool/blob/main/examples/checker-policy.yaml).
+(mỗi dòng một mẫu) và regex bỏ qua Port. **Lưu** sẽ chạy lại check. **Nhập file policy…** nạp file policy YAML hoặc JSON vào
+trình sửa; xem [checker-policy.yaml](https://github.com/longvo92/codegen-compare-tool/blob/main/examples/checker-policy.yaml).
 
 ## Auto Fix
 
@@ -91,7 +91,7 @@ của file sẽ không được áp dụng và file vẫn là thay đổi thật
 
 ## Cài đặt và bố cục
 
-- **Cài đặt → Cài đặt…** chứa ngôn ngữ (English hoặc Tiếng Việt), theme, theme của report và nhập/xuất YAML.
+- **Cài đặt → Cài đặt…** chứa ngôn ngữ (English hoặc Tiếng Việt), theme và nhập/xuất YAML. Tùy chọn report đặt trong file YAML hoặc dòng lệnh (xem tài liệu CLI).
   Nhập chỉ sửa bản nháp; **Lưu** áp dụng và ghi nhớ, **Hủy** bỏ. **Cài đặt → Ngôn ngữ** và **Theme** đổi ngay.
 - Mỗi panel có thể đóng, di chuyển hoặc bật lại từ **Xem**. Mỗi view giữ bố cục riêng; **Xem → Khôi phục
   bố cục** đưa view hiện tại về mặc định.

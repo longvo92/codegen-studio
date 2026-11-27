@@ -15,7 +15,7 @@ from unittest import mock
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 try:
-    from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt
+    from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt
     from PySide6.QtGui import QDropEvent
     from PySide6.QtCore import QUrl
     from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
@@ -23,7 +23,9 @@ try:
 except ImportError:
     HAVE_QT = False
 
-from compare_tool.consistency import current_tree_check
+from compare_tool import config as app_config
+from compare_tool.config import SettingsStore
+from compare_tool.consistency import current_tree_check, load_checker_config
 from compare_tool.main import main
 
 _APP = None
@@ -53,8 +55,8 @@ class TestCodeCheckWorkspace(unittest.TestCase):
 </AUTOSAR-VARIABLE-IREF></ACCESSED-VARIABLE></VARIABLE-ACCESS></DATA-RECEIVE-POINT-BY-ARGUMENTS>
 </RUNNABLE-ENTITY></RUNNABLES></SWC-INTERNAL-BEHAVIOR></INTERNAL-BEHAVIORS>
 </APPLICATION-SW-COMPONENT-TYPE></ELEMENTS></AR-PACKAGE></AR-PACKAGES></AUTOSAR>''', encoding='utf-8')
-        self.win = MainWindow(settings=QSettings(
-            str(Path(self.temp.name) / 'viewer.ini'), QSettings.IniFormat))
+        self.store_path = Path(self.temp.name) / 'settings.yaml'
+        self.win = MainWindow(settings=SettingsStore(self.store_path))
         self.addCleanup(self.win.close)
         self.win.show()
         self.win.views.setCurrentIndex(0)
@@ -79,24 +81,30 @@ class TestCodeCheckWorkspace(unittest.TestCase):
         self.settle(lambda: not self.page.is_running() and not self.page.progress.isVisible())
 
     def set_scope(self, excludes=None, ignore=None):
-        """The Code Check scope lives in Settings: save it there, as the
+        """The Code Check scope lives in Settings: change it there, as the
         Settings dialog does, and mark the shown result stale."""
-        from compare_tool.qtviewer.settings import (load_code_check_defaults,
-                                                    save_code_check_defaults)
-        current = load_code_check_defaults(self.win._settings)
-        changes = {}
+        scope = self.win._settings.config['code_check']
         if excludes is not None:
-            changes['excludes'] = excludes
+            scope['exclude'] = [line for line in excludes.splitlines() if line]
         if ignore is not None:
-            changes['ignore_regex'] = ignore
-        self.assertTrue(save_code_check_defaults(self.win._settings, current._replace(**changes)))
-        self.page._inputs_changed()
+            scope['ignore_regex'] = ignore
+        if self.page.check is not None:
+            self.page.invalidate_check()
+
+    def set_policy(self, policy):
+        """Use a policy (a dictionary, or a policy file to load) the way a
+        saved Settings policy is used, and mark the shown result stale."""
+        if not isinstance(policy, dict):
+            policy = load_checker_config(Path(policy))
+        self.win._settings.config['code_check']['policy'] = policy
+        if self.page.check is not None:
+            self.page.invalidate_check()
 
     def save_policy(self, path):
         from compare_tool.qtviewer.settings import SettingsDialog
 
         def edit(dialog):
-            dialog.policy.setText(path)
+            dialog.policy_editor.set_policy(load_checker_config(Path(path)))
             return QDialog.Accepted
 
         with mock.patch.object(SettingsDialog, 'exec', edit):
@@ -111,14 +119,13 @@ class TestCodeCheckWorkspace(unittest.TestCase):
         (self.root / 'Ignored.c').write_text('void Other(void) { banned(); }\n', encoding='utf-8')
         self.set_scope(excludes='Ignored.c\n*.tmp', ignore='^Unused_')
         self.save_policy(str(policy))
-        self.assertEqual(self.page.policy_path, str(policy))
-        store_path = self.win._settings.fileName()
+        self.assertEqual(self.page.check_settings()['policy']['forbidden_functions'], ['banned'])
         self.win.close()
-        reopened = MainWindow(settings=QSettings(store_path, QSettings.IniFormat))
+        reopened = MainWindow(settings=SettingsStore(self.store_path))
         self.addCleanup(reopened.close)
         self.win, self.page = reopened, reopened.code_check
         self.win.show()
-        self.assertEqual(self.page.policy_path, str(policy))
+        self.assertEqual(self.page.check_settings()['policy']['forbidden_functions'], ['banned'])
         self.assertEqual(self.page.source_path, '')
         self.assertIsNone(self.page.worker)
         self.assertEqual(self.page.input_context().exclude, ('Ignored.c', '*.tmp'))
@@ -178,7 +185,7 @@ class TestCodeCheckWorkspace(unittest.TestCase):
     def test_parenthesized_forbidden_calls_match_cli(self):
         config = self.root / 'policy.json'
         config.write_text(json.dumps({'forbidden_functions': ['banned']}))
-        self.page.set_policy_path(str(config))
+        self.set_policy(str(config))
         self.code.write_text('extern int Rte_Read_Fake_Value(void);\n'
                              'void Ctrl_Step(void) { Rte_Read_Speed_Value(); (banned)(); }')
         self.run_check()
@@ -365,7 +372,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
             (custom, 'Ignored Rte_Call regex: ^Rte_Call_ (1 call(s))'),
         ):
             with self.subTest(config=config.name):
-                self.page.set_policy_path(str(config))
+                self.set_policy(str(config))
                 self.run_check()
                 self.assertEqual(self.page.status.text(), 'PASS')
                 self.assertEqual(
@@ -400,7 +407,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         settings = {'nvm_packages': ['/Services/NvM'], 'forbidden_functions': ['banned'],
                     'rules': {'forbidden_function': 'warn'}}
         config.write_text(json.dumps(settings), encoding='utf-8')
-        self.page.set_policy_path(str(config))
+        self.set_policy(str(config))
         self.run_check()
         self.assertEqual(self.page.status.text(), 'FAIL')
         self.assertEqual(self.page.check.checked_calls, 2)
@@ -416,6 +423,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         for severity, expected in (('fail', 1), ('warn', 0), ('skip', 0), ('off', 0)):
             settings['rules']['nvm_package'] = severity
             config.write_text(json.dumps(settings), encoding='utf-8')
+            self.set_policy(str(config))
             self.run_check()
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
@@ -440,7 +448,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         config = Path(self.temp.name) / 'policy.json'
         config.write_text(json.dumps({'exceptions': [{'rule': 'unsupported_rte_api',
             'file': 'Ctrl.c', 'reason': 'Reviewed separately with service declarations'}]}), encoding='utf-8')
-        self.page.set_policy_path(str(config))
+        self.set_policy(str(config))
         self.run_check()
         # hidden under "All results" until asked for, then listed
         def shown():
@@ -495,12 +503,10 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertFalse(self.page.severity.isEnabled())
         self.assertFalse(self.page.search.isEnabled())
         self.page.set_source(str(self.root), run=False)
-        bad = Path(self.temp.name) / 'bad.json'
-        bad.write_text('{broken', encoding='utf-8')
-        self.page.set_policy_path(str(bad))
+        self.set_policy({'forbidden_functions': 'not-a-list'})
         self.run_check()
-        self.assertIn('JSONDecodeError', self.page.summary.text())
-        self.page.set_policy_path('')
+        self.assertIn('ValueError', self.page.summary.text())
+        self.set_policy(app_config.defaults()['code_check']['policy'])
         self.set_scope(ignore='[')
         self.run_check()
         self.assertEqual(self.page.status.text(), 'INCOMPLETE')
@@ -527,7 +533,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertTrue(self.page.severity.isEnabled())
         self.assertTrue(self.page.search.isEnabled())
         # Editing setup must not relabel the completed run's provenance.
-        self.page.set_policy_path(str(self.root / 'new-policy.yaml'))
+        self.set_scope(excludes='unused/*')
         self.page.set_source(str(self.root / 'other'), run=False)
         self.assertIn('STALE', self.page.status.text())
         self.assertIs(self.page.check, check)

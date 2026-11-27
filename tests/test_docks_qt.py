@@ -6,7 +6,6 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
 
 from compare_tool import config as app_config
 
@@ -16,7 +15,7 @@ try:
     from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QStackedWidget
 
     from compare_tool.qtviewer.app import LAYOUT_VERSION, MainWindow, apply_theme
-    from compare_tool.qtviewer.settings import YamlSettings
+    from compare_tool.config import SettingsStore
     from compare_tool.qtviewer.shell import STATE_FILE, WindowState
     HAVE_QT = True
 except ImportError:
@@ -56,7 +55,7 @@ class TestWorkspaceDocks(unittest.TestCase):
         app_config.save(self.path, app_config.defaults())
 
     def window(self, *args, settings=None, scan=True):
-        win = MainWindow(*args, settings=settings or YamlSettings(self.path))
+        win = MainWindow(*args, settings=settings or SettingsStore(self.path))
         win.resize(1400, 900)
         win.setAttribute(Qt.WA_DontShowOnScreen, True)
         win.show()
@@ -180,7 +179,7 @@ class TestWorkspaceDocks(unittest.TestCase):
         self.assertEqual(_shown(win.docks), ['filesDock', 'changesDock'])
 
     def test_an_arxml_write_disables_the_compare_panels(self):
-        win = self.window(settings=Mock(value=lambda _key, default: default))
+        win = self.window()
         win.code_check.write_worker = object()   # an Auto Fix is writing
         try:
             win._arxml_activity_changed()
