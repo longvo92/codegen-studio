@@ -69,7 +69,8 @@ def _upgrade(supplied):
     ``compare.custom_rules`` becomes ``compare.file_formats`` (consecutive rules
     with one extension set share a format) and the retired keys are tolerated.
     A schema 2 file is returned as it is; ``custom_rules`` there is an error."""
-    if not isinstance(supplied, dict) or supplied.get('schema_version') != 1:
+    # a file without a version is a schema 1 file: the defaults used to supply it
+    if not isinstance(supplied, dict) or supplied.get('schema_version', 1) != 1:
         return supplied, frozenset()
     value = dict(supplied)
     value['schema_version'] = SCHEMA_VERSION

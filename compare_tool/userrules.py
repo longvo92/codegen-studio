@@ -103,6 +103,8 @@ def _rule_from_item(item):
     name = item.get('name')
     if not isinstance(name, str) or not name:
         raise ValueError('a rule has no "name"')
+    if not name.isprintable():
+        raise ValueError('rule {!r}: "name" has non-printable characters'.format(name))
     where = 'rule {!r}'.format(name)
     type_ = item.get('type', 'replace')
     if type_ not in TYPES:
@@ -149,6 +151,8 @@ def _format_from_item(item):
     name = item.get('name')
     if not isinstance(name, str) or not name:
         raise ValueError('a file format has no "name"')
+    if not name.isprintable():
+        raise ValueError('file format {!r}: "name" has non-printable characters'.format(name))
     where = 'file format {!r}'.format(name)
     for key in item:
         if key not in _FORMAT_FIELDS:
@@ -218,13 +222,40 @@ def _legacy_ext(value):
     return value if value.startswith('.') else '.' + value
 
 
+_LEGACY_FIELDS = ('name', 'pattern', 'replacement', 'extensions')
+
+
+def _legacy_item(item, strict, taken, warnings):
+    """One pre-6.0 rule as the old loader read it: fields it never read are
+    dropped (kept when ``strict`` so a settings file still reports them) and a
+    repeated name is renamed, so every old rule keeps applying."""
+    item = dict(item)
+    if not strict:
+        item = {k: v for k, v in item.items() if k in _LEGACY_FIELDS}
+    name = item.get('name')
+    if isinstance(name, str) and name:
+        unique, n = name, 1
+        while unique in taken:
+            n += 1
+            unique = '{} ({})'.format(name, n)
+        taken.add(unique)
+        if unique != name:
+            warnings.append('rule {!r} is listed twice; the later one is named {!r}'
+                            .format(name, unique))
+            item['name'] = unique
+    return item
+
+
 def from_legacy(items, strict=False, warnings=None):
     """Formats from a pre-6.0 list of rule objects. Consecutive rules with the
     same extension set share a format, so the legacy order is kept exactly;
     masks are ``*`` + each extension (none: ``*``)."""
     warnings = [] if warnings is None else warnings
     groups = []   # [(masks tuple, [rule item])]
+    taken = set()
     for item in items:
+        if isinstance(item, dict):
+            item = _legacy_item(item, strict, taken, warnings)
         masks = ('*',)
         if isinstance(item, dict):
             exts = item.get('extensions')
@@ -403,11 +434,12 @@ def merge_layers(layers):
             rules = []
             for spec in fmt.rules:
                 earlier = seen.get(spec.name)
+                active = fmt.enabled and spec.enabled
                 if earlier is None:
-                    seen[spec.name] = (spec, fmt.masks, layer.label)
-                elif earlier[:2] != (spec, fmt.masks):
+                    seen[spec.name] = (spec, fmt.masks, active, layer.label)
+                elif earlier[:3] != (spec, fmt.masks, active):
                     warnings.append('rule {!r} from {} skipped: the name is already used by {}'
-                                    .format(spec.name, layer.label, earlier[2]))
+                                    .format(spec.name, layer.label, earlier[3]))
                     continue
                 else:
                     continue
@@ -531,6 +563,28 @@ def _mask_guard(lines, masked):
     return None
 
 
+# What can open or close a comment or a string in some supported language. A
+# replacement must leave these exactly as they were on every line it rewrites:
+# deleting a `*/` or a quote would turn the rest of the line into a comment or a
+# string the shadow no longer reads, hiding real code on that very line.
+_DELIMITERS = re.compile(r'/\*|\*/|//|<!--|-->|[\"\'`]|#|\\')
+
+
+def _first_delimiter_change(old_text, new_text):
+    """The 1-based first rewritten line whose comment/string delimiters differ
+    from the original line's, or None."""
+    for i, (a, b) in enumerate(zip(old_text.split('\n'), new_text.split('\n'))):
+        if a != b and _DELIMITERS.findall(a) != _DELIMITERS.findall(b):
+            return i + 1
+    return None
+
+
+def _share_reason(total, hidden, verb):
+    if total and hidden > MAX_SHARE * total:
+        return 'would {} {:.0%} of the file (limit {:.0%})'.format(verb, hidden / total, MAX_SHARE)
+    return None
+
+
 def _first_reread_line(old_text, new_text, old_shadow, new_shadow):
     """The 1-based first line a rewrite left untouched but whose shadow (how
     comments and strings are read) changed, or None."""
@@ -561,10 +615,17 @@ def run_rules(text, path, rules, shadow=None, skips=None):
             if cur_shadow is None:
                 cur_shadow = shadow(text)
             new_shadow = shadow(new)
-            line = _first_reread_line(text, new, cur_shadow, new_shadow)
+            line = (_first_delimiter_change(text, new)
+                    or _first_reread_line(text, new, cur_shadow, new_shadow))
             if line is not None:
                 reason = 'would change how comments or strings are read on line {}'.format(line)
-            else:
+            elif _guarded(text.split('\n')):
+                # the verdict is decided on the shadow, so the share is too:
+                # in a comment-heavy file a rule can hide all the code
+                hidden = sum(_nonspace(_rewritten_part(a, b)) for a, b in
+                             zip(cur_shadow.split('\n'), new_shadow.split('\n')) if a != b)
+                reason = _share_reason(_nonspace(cur_shadow), hidden, 'rewrite')
+            if reason is None:
                 cur_shadow = new_shadow
         if reason is not None:
             skips.append((rule.name, reason))
@@ -572,12 +633,18 @@ def run_rules(text, path, rules, shadow=None, skips=None):
         text = new
     masked = set()
     lines = raw.split('\n')
+    raw_shadow = None
     for rule in mine:
         if rule.type == 'replace':
             continue
         indexes, reason = (line_mask if rule.type == 'line' else block_mask)(rule, lines)
         if reason is None:
             reason = _mask_guard(lines, indexes)
+        if reason is None and indexes and shadow is not None and _guarded(lines):
+            if raw_shadow is None:
+                raw_shadow = shadow(raw).split('\n')
+            hidden = sum(_nonspace(raw_shadow[i]) for i in indexes if i < len(raw_shadow))
+            reason = _share_reason(_nonspace('\n'.join(raw_shadow)), hidden, 'ignore')
         if reason is not None:
             skips.append((rule.name, reason))
             continue

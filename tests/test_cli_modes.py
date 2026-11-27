@@ -627,6 +627,28 @@ class TestCustomRulesCli(unittest.TestCase):
         self.assertIn('--rules cannot be exported', err.getvalue())
         self.assertFalse((self.root / 'x.yaml').exists())
 
+    def test_export_keeps_a_rule_enabled_in_the_project_that_is_disabled_in_the_settings(self):
+        settings = self._settings([{'name': 'text', 'masks': ['*.txt'], 'enabled': False,
+                                    'rules': [{'name': 'stamp', 'pattern': r'Build \d+'}]}])
+        rules = self._rules(_formats({'name': 'text', 'masks': ['*.txt'], 'rules': [
+            {'name': 'stamp', 'pattern': r'Build \d+'}]}))
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            main(['--config', settings, '--rules', rules,
+                  '--export-config', str(self.root / 'x.yaml')])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn('--rules cannot be exported', err.getvalue())
+
+    def test_a_legacy_rules_file_loses_nothing(self):
+        # unknown fields were ignored and a repeated name applied both rules
+        for root, text in ((self.old, 'Build 1 T-1\n'), (self.new, 'Build 2 T-2\n')):
+            (root / 'a.txt').write_text(text, encoding='utf-8')
+        rules = self._rules([{'name': 'r', 'pattern': r'Build \d', 'comment': 'stamps'},
+                             {'name': 'r', 'pattern': r'T-\d'}])
+        code, output, _ = self._run('--rules', rules)
+        self.assertEqual(code, 0)
+        self.assertIn('Custom noise rules: r, r (2)', output)
+
     def test_the_viewer_gets_the_project_layer_and_its_warnings(self):
         rules = self._rules(_formats({'name': 'c', 'masks': ['*.c'], 'rules': [
             {'name': 'bad', 'pattern': '('}, {'name': 'good', 'pattern': 'x1'}]}))

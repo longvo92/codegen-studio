@@ -12,7 +12,6 @@ heading and are never part of what the editor returns.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog,
@@ -23,6 +22,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog,
                                QWidget)
 
 from .. import userrules
+from ..fileio import write_text_atomic
 from ..userrules import FileFormat, RuleSpec
 
 # (rule type, label shown in the type list); the labels double as vi keys
@@ -495,7 +495,7 @@ class FileFormatsEditor(QWidget):
     def export_path(self, path):
         """Write the settings formats as a version 2 rules file."""
         text = json.dumps(userrules.to_document(self._formats), indent=2, ensure_ascii=False)
-        Path(path).write_text(text + '\n', encoding='utf-8')
+        write_text_atomic(path, text + '\n')
 
     def import_dialog(self):
         path, _ = QFileDialog.getOpenFileName(self, self._tr('Import Rules…'), '', 'JSON (*.json)')

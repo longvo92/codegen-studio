@@ -117,6 +117,21 @@ class TestConfig(unittest.TestCase):
         self.assertNotIn('custom_rules', text)
         self.assertEqual(config.load(self.path), loaded)
 
+    def test_a_file_without_a_version_is_schema_1(self):
+        self.path.write_text(
+            "compare:\n  exit_zero: true\n  custom_rules:\n"
+            "    - {name: a, pattern: 'X[0-9]'}\n    - {name: a, pattern: 'Y[0-9]'}\n",
+            encoding='utf-8')
+        loaded = config.load(self.path)
+        self.assertEqual(loaded['schema_version'], 2)
+        # a repeated name used to be accepted: both rules keep applying
+        rules = loaded['compare']['file_formats'][0]['rules']
+        self.assertEqual([r['name'] for r in rules], ['a', 'a (2)'])
+        self.assertEqual([r['pattern'] for r in rules], ['X[0-9]', 'Y[0-9]'])
+        self.path.write_text('compare:\n  bogus: 1\n', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            config.load(self.path)
+
     def test_save_section_upgrades_a_schema_1_file(self):
         self.path.write_text("schema_version: 1\ncompare:\n  custom_rules:\n"
                              "    - {name: a, pattern: 'X[0-9]'}\n", encoding='utf-8')
