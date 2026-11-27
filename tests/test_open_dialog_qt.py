@@ -179,6 +179,23 @@ class TestOpenDialog(_Base):
         self.assertIn('first', dlg.kinds[1].text())
         self.assertTrue(dlg.previous_link.isHidden())         # Compare with is filled now
 
+    @unittest.skipUnless(_git_available(), 'git not installed')
+    def test_use_as_git_revision_keeps_the_button_pending_until_the_lookup(self):
+        gen = self.make_repo()
+        (self.dir / 'main').mkdir()
+        old = os.getcwd()
+        os.chdir(self.dir)
+        self.addCleanup(os.chdir, old)
+        dlg = self.dialog()
+        self.type_into(dlg, gen, 'main')
+        dlg._prefer_kind(1, GIT)
+        dlg.edits[1].setText('mai')
+        dlg.edits[1].setText('main')    # an edit re-reads the field before the lookup returns
+        self.assertFalse(self.ok(dlg).isEnabled())
+        dlg.refresh_now()
+        self.assertTrue(self.ok(dlg).isEnabled())
+        self.assertEqual(dlg.kinds[1].field.chosen.kind, GIT)
+
     def test_there_is_no_suggestion_outside_a_repository(self):
         plain = self.dir / 'plain'
         plain.mkdir()
@@ -368,6 +385,19 @@ class TestWindowOpensSources(_Base):
         critical.assert_called_once()
         self.assertEqual((win.old, win.new, win._raw_results), before)
         self.assertEqual(win._state[0], 'ready' if before[2] else 'idle')
+
+    def test_a_source_opened_during_a_check_is_queued_not_refused(self):
+        win = self.window()
+        first, second = self.dir / 'first', self.dir / 'second'
+        for folder in (first, second):
+            folder.mkdir()
+            (folder / 'a.c').write_text('int a;\n', encoding='utf-8')
+        self.assertTrue(win.open_sources(OpenRequest(SourceSpec(FOLDER, str(first)))))
+        self.assertTrue(win.code_check.is_running() or win.code_check.check is None)
+        self.assertTrue(win.open_sources(OpenRequest(SourceSpec(FOLDER, str(second)))))
+        self.settle(lambda: not win.code_check.is_running() and win.code_check.check is not None
+                    and win.code_check.source_path == str(second))
+        self.assertEqual(win._request.current.path, str(second))
 
     def test_opening_is_refused_while_something_runs(self):
         win = self.window()

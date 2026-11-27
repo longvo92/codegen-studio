@@ -217,7 +217,7 @@ class CodeCheckPage(QWidget):
 
     @property
     def source_path(self):
-        """The CURRENT folder or ZIP this page checks ('' before one is opened)."""
+        """The CURRENT folder this page checks ('' before one is opened)."""
         return self._source
 
     def set_source(self, path, *, display=None, run=True):
@@ -687,6 +687,7 @@ class CodeCheckPage(QWidget):
                 # an Undo of a folder no longer shown: show that folder again,
                 # so its recheck is the current result, not a stale one
                 self._source = context.source
+                self._display = ''   # Undo only reaches plain folders, never a ZIP or a revision
             # always check again: what the write changed is what counts
             self.start_check(context, baseline=check, config=config)
         if touched is not None:

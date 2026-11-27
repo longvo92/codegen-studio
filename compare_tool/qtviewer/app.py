@@ -1171,9 +1171,8 @@ class MainWindow(AppShell):
         self._refresh_repair_buttons()
 
     def _may_open_source(self):
-        check = getattr(self, 'code_check', None)
+        # a running Code Check is not a reason: set_source queues the new source behind it
         return not (self._open_worker is not None or self._arxml_writing()
-                    or (check is not None and check.is_running())
                     or (self.worker is not None and self.worker.isRunning()))
 
     def _open_recent(self, entry):

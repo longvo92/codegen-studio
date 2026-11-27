@@ -229,11 +229,6 @@ class OpenDialog(QDialog):
         self.previous_link.hide()
         layout.addWidget(self.previous_link)
         layout.addStretch(1)
-        self.error = QLabel('')
-        self.error.setWordWrap(True)
-        self.error.setStyleSheet(_err_qss())
-        self.error.hide()
-        layout.addWidget(self.error)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.buttons.button(QDialogButtonBox.Cancel).setText(tr('Cancel'))
         self.buttons.accepted.connect(self._accept)
@@ -268,7 +263,8 @@ class OpenDialog(QDialog):
             fields.append(sources.Field(text, (spec,), spec) if spec else sources.Field(text))
         self._fields = tuple(fields)
         self._commits = (None, None)
-        self._pending = any(f.text and f.chosen is None for f in fields)
+        # a field switched to Git revision waits for the lookup that honours it
+        self._pending = any(f.text and f.chosen is None for f in fields) or any(self._prefer)
         self._show()
 
     def _lookup(self):
@@ -308,12 +304,14 @@ class OpenDialog(QDialog):
         if worker is not self._worker:
             return   # a newer lookup replaced this one
         self._worker = None
-        if serial != self._serial or texts != self.texts() or worker.error is not None:
-            if worker.error is not None:
-                self._fields = tuple(sources.Field(t, (), None, str(worker.error)) if t else
-                                     sources.Field(t) for t in texts)
-                self._pending = False
-                self._show()
+        if serial != self._serial or texts != self.texts():
+            return   # the text changed meanwhile: a newer lookup is on its way
+        if worker.error is not None:
+            self._fields = tuple(sources.Field(t, (), None, str(worker.error)) if t else
+                                 sources.Field(t) for t in texts)
+            self._commits = (None, None)
+            self._pending = False
+            self._show()
             return
         self.apply_lookup(*worker.result)
 
@@ -349,7 +347,6 @@ class OpenDialog(QDialog):
         self.buttons.button(QDialogButtonBox.Ok).setText(
             self._text('Check and compare' if baseline.text else 'Check'))
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(ok)
-        self.error.hide()
 
     def _prefer_kind(self, index, kind):
         self._prefer[index] = kind
