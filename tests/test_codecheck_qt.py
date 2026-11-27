@@ -586,15 +586,16 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         data.setUrls([QUrl.fromLocalFile(str(self.root))])
         event = QDropEvent(QPointF(20, 20), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier)
         self.win.dropEvent(event)
-        self.assertEqual(Path(self.page.source_path), self.root.resolve())
+        self.assertTrue(os.path.samefile(self.page.source_path, self.root))
         self.assertIsNone(self.win.old)
         self.assertIsNone(self.win.new)
         self.assertIs(self.win.views.currentWidget(), self.page)
         self.settle(lambda: self.page.check is not None and not self.page.is_running())
         self.assertEqual(self.page.status.text(), 'PASS')
         self.assertIsNone(self.win.worker)   # nothing to compare
-        self.assertEqual(self.win.window_state.recent[0],
-                         {'kind': 'folder', 'path': str(self.root.resolve())})
+        entry = self.win.window_state.recent[0]
+        self.assertEqual(entry['kind'], 'folder')
+        self.assertTrue(os.path.samefile(entry['path'], self.root))
 
     def test_two_dropped_folders_compare_and_check_current(self):
         demo = Path(__file__).parent / 'fixtures' / 'demo'
