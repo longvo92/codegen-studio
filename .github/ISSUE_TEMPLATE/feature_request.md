@@ -17,6 +17,6 @@ assignees: ''
 **Is it a new kind of generator churn?**
 <!-- If you want the tool to treat some pattern as noise, note that a --rules
      JSON file may already cover it without a code change:
-     docs/usage.md#custom-noise-rules. Say so if you tried it and it fell short. -->
+     docs/cli.md#custom-noise-rules. Say so if you tried it and it fell short. -->
 
 **Alternatives you've considered**

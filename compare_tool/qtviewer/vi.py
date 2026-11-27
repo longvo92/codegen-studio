@@ -84,6 +84,8 @@ VI = {
     'About {}': 'Giới thiệu {}',
     'Version, author and license': 'Phiên bản, tác giả và giấy phép',
     'No release notes available.': 'Chưa có ghi chú phát hành.',
+    'The user guide is not shipped with this install.\n\nRead it on GitHub:\nhttps://github.com/longvo92/codegen-compare-tool/blob/main/resources/help/user_guide.md':
+        'Bản cài này không kèm hướng dẫn sử dụng.\n\nĐọc trên GitHub:\nhttps://github.com/longvo92/codegen-compare-tool/blob/main/resources/help/user_guide.md',
     'Could not read {}\n\n{}: {}': 'Không đọc được {}\n\n{}: {}',
     'The release notes (CHANGELOG.md) are not shipped with this install.\n\nSee the releases page:\nhttps://github.com/longvo92/codegen-compare-tool/releases':
         'Bản cài đặt này thiếu ghi chú phát hành (CHANGELOG.md).\n\nXem trang phát hành:\nhttps://github.com/longvo92/codegen-compare-tool/releases',

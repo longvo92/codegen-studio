@@ -66,3 +66,12 @@ def doc_text(name):
         return None
     # Match Path.read_text's universal newlines, including Windows archives.
     return data.decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
+
+
+def guide_text(language='en'):
+    """The user guide in ``language`` ('vi' or English), or None when absent."""
+    name = 'user_guide_vi.md' if language == 'vi' else 'user_guide.md'
+    path = find('resources', 'help', name)
+    if path is None:
+        return None
+    return path.read_text(encoding='utf-8')

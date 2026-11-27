@@ -1,6 +1,6 @@
-# User Guide
+# Command-line reference
 
-[Tiếng Việt](vi/usage.md) · [Quick start](../README.md)
+For the desktop viewer see the [User Guide](../resources/help/user_guide.md); this page covers the CLI, configuration, policy files and CI. The viewer opens when you run `python -m compare_tool` without two input paths.
 
 ## Command line
 
@@ -44,7 +44,7 @@ Two input paths select CLI comparison; without both paths, the tool opens the vi
 
 #### CURRENT consistency
 
-These flags control CLI checks. The viewer offers the same checker in **Code Check**. See [Consistency check](#consistency-check) for policy, rules, configuration and coverage limits.
+These flags control CLI checks. The viewer runs the same checker in **Code Check**. See [Consistency check](#consistency-check) for policy, rules, configuration and coverage limits.
 
 | Flag | Use and defaults |
 |---|---|
@@ -113,92 +113,7 @@ The viewer saves reusable settings to YAML in the user config directory (`%APPDA
 
 CLI uses its existing defaults unless `--config settings.yaml` is supplied. Explicit flags override the file. `--export-config output.yaml` writes resolved settings without scanning. Use `--no-arxml-only`, `--no-check-consistency` or `--clear-exclude` to override enabled settings. A file from an older release that still has `compare.skip_var_renames` or `compare.exit_zero` loads with a warning (stderr, or the viewer banner) and the key is ignored; the next save drops it. Any other unknown key is an error. Python installations need the `config` extra for YAML; EXE and zipapp bundle it.
 
-## Side-by-side viewer
-
-Install the [optional viewer](../README.md#run-from-source), then run:
-
-```bash
-python -m compare_tool
-python -m compare_tool --viewer baseline current
-```
-
-Use **File → Open folder…** or **Open ZIP…** to check one CURRENT, **File → Open folders…** to compare two folders or ZIPs, or **File → Git compare…** to choose a folder in a repository. Every way of opening runs Code Check on CURRENT and shows its findings first; two sources are compared too. Dropping one folder or ZIP opens it like **Open folder…**; dropping two compares them, BASELINE first. **File → Recent sources** reopens the last eight single sources, folder/ZIP pairs and Git comparisons; an entry whose path is gone stays listed but disabled, and a Git entry whose commit no longer exists fails with an error instead of comparing something else. Sources unpacked to a temporary folder (ZIPs passed on the command line) are not remembered. The picker preselects the latest change to that folder on HEAD's first-parent history. Ctrl-click a second commit, right-click and choose **Compare selected**. An ancestor becomes BASELINE. On diverging branches, Git compare orders by committer time and breaks ties by SHA. Use **Swap baseline/current** to reverse the direction.
-
-The graph shows commits that changed the selected path, including changes on merged branches. A merge appears if it changed the folder relative to its first parent. Select the repository root to browse its full HEAD history. **Find next** searches the filtered history, including pages still to load. **Go to revision** accepts a SHA, branch, tag or a revision such as `HEAD~3`. When that commit is outside the folder filter, the picker selects the latest folder change on its first-parent history and shows the resolved SHA.
-
-Right-click one commit and choose **Compare with working tree** to include local uncommitted changes on the CURRENT side. Git snapshots are read-only. Folder history follows the chosen path across time. A revision that deleted the folder can appear in the graph, and snapshot export requires the folder to exist at the chosen commit. In a shallow clone, the picker marks the history as limited and omits folder changes it cannot verify at the shallow boundary.
-
-Filters and muting affect the view only; verdicts, counts and exported reports retain all results.
-
-Every command sits in the menu bar:
-
-| Menu | Contents |
-|---|---|
-| **File** | Open folder…, Open ZIP…, Open folders…, Git compare…, Recent sources, Export report…, Quit |
-| **View** | Code Check / Compare view, each panel, Hide identical, Reset layout |
-| **Settings** | Settings…, Code Check policy…, Compare rules…, Report options… (the dialog on that page), Language, Theme |
-| **Help** | User guide, Release notes (English), About |
-
-**Settings → Language** and **Settings → Theme** switch at once and are remembered; English and Light are the defaults. Choosing a theme here also replaces a `--theme` launch choice for later launches. In the Settings dialog, **Save** applies and remembers your choices. HTML exports use the Report theme in Settings.
-
-Open folders, Git compare and Export report are in the **File** menu only. The **Comment** and **Unimportant** buttons sit below the folder tree in **Files**; they are compare rules, so they are not in the View menu. When either button is off, those lines keep their normal background and syntax colours, with a grey bracket in the CURRENT gutter. The minimap and F7/F8 skip these blocks. The viewer remembers your choices.
-
-| Verdict | Meaning |
-|---|---|
-| Modified | Real changes |
-| Comment / Unimportant | Comments only / proven generator noise only |
-| Added / Deleted | Only in CURRENT / BASELINE |
-| Identical | No difference |
-| Not compared | Read or comparison error |
-
-| Shortcut | Action |
-|---|---|
-| `F7` / `F8` | Previous / next change across files |
-| `Ctrl+Home` / `Ctrl+End` | First / last change in the file |
-| `Ctrl+F`, `F3` / `Shift+F3` | Find, next / previous match |
-| `Ctrl+E` | Export HTML |
-| `Ctrl+Shift+O` / `Ctrl+O` / `Ctrl+G` | Open folder / Open folders / Git compare |
-| `F5` | Run: check again, and compare again when two sources are open |
-| `Ctrl+1` / `Ctrl+2` | Code Check / Compare view |
-| `Ctrl+,` | Settings |
-| `Ctrl+Q` | Quit |
-| `F1` | Open the offline guide |
-
-### One workspace: Compare and Code Check views
-
-Code Check and Compare share one window; Code Check is the default view. The switch under the menu bar (or **View**, `Ctrl+1` / `Ctrl+2`) brings a view to the front, and **Run** (`F5`) beside it checks again:
-
-- **Code Check**: the findings with **Auto Fix** and **Undo**, and the **Source** panel showing the code at the selected finding.
-- **Compare**: the diff, with the **Files** and **Quick changes** panels. Regeneration advisories are in the HTML report and the terminal output.
-
-Every panel can be closed, moved, floated or tabbed, and **View** shows or hides any of them in either view, for example **Source** beside the diff. Each view remembers its own layout, also for the next launch; **View → Reset layout** restores the current view's default.
-
-Code Check validates one CURRENT snapshot; no BASELINE is needed:
-
-1. Open a folder or ZIP (**File → Open folder…**, **Open ZIP…**, a drop or **Recent sources**). Code Check runs at once; opening another source while it runs checks the new one right after.
-2. In **Settings → Code Check policy…**, edit policy patterns, rule severities, function mappings and scoped exceptions in their fields, or choose a YAML/JSON policy file to import its contents. Under **Scope**, enter excluded globs (one per line) and an ignored-port regex. **Save** applies them and reruns the check.
-3. Filter by result type or text. Select a row to inspect its reason and source context.
-
-The findings table has four columns: **Result**, **Type** (codegen error or rule violation), **Problem** and **Location** (`file:line`). A check mark on the result means Auto Fix fixes that row; hovering a row shows its reason. The summary above gives the result and the FAIL / WARN / UNCHECKED counts, how many rows are ignored, and `policy applied` when settings shaped the result; its tooltip lists checked calls, applied settings and the check scope. IGNORED, EXCEPTION and SKIPPED rows are hidden until **Show ignored** (choosing one of them in the result filter shows it too); UNCHECKED rows always show. Coverage totals and applied settings are in the terminal output and JSON (`--check-current`). Both views retain their results when switching. See [Consistency check](#consistency-check) for the shared CLI/GUI rules and coverage limits.
-
-### Auto Fix
-
-When C and ARXML disagree because ARXML declarations are missing, **Auto Fix (N)** above the findings fixes all N codegen errors at once and runs Code Check again. **Undo** next to it reverts the last Auto Fix of this session. Nothing else is needed; there is no preview and no confirmation.
-
-- Each Code Check run decides whether Auto Fix can work. It finds the generated ARXML itself:
-  - **Model and version:** the model and its **Model version** come from the header of the failing call's C file.
-  - **Where it looks:** the tool looks for `<Model>_autosar_rtw/<Model>_component.arxml` in the codegen output folder set in **Settings → Code Check → ARXML repair**. When that is empty, it searches around CURRENT: CURRENT and up to three parent folders, three levels down, at most 3000 folders. A search that reaches that limit, or meets an unreadable folder, stops and asks for the folder in Settings.
-  - **Which ARXML it uses:** only ARXML whose header shows the same Model version (the newest generation if there are several), plus the shared interface and data type ARXML generated beside it. A full architecture export is never used.
-  - **Where it writes:** into the CURRENT folder whose ARXML defines the failing runnables.
-- It is all or nothing. If one codegen error at FAIL cannot be fixed, nothing is written; the button is disabled, and its tooltip and the line next to it say why. Examples: an access-mode mismatch, `Generated ARXML for model X is 1.76, the code is 1.77: regenerate the ARXML.`, a conflict with an existing definition, or an XSD failure.
-- Rule violations never block it and are never changed. WARN findings do not block it either.
-- It writes the whole validated set of additions, including additions not tied to a finding (what regeneration declares). Before writing, it checks that CURRENT did not change since the check. Each file is replaced atomically, and a failed write is rolled back.
-- A ZIP or a Git revision is a temporary copy: Auto Fix is disabled there. Open the folder instead.
-- The optional XSD in **Settings → Code Check → ARXML repair** validates the result. Built-in structure and reference checks always run.
-- Supported additions: S/R datatypes and their dependencies, datatype mappings, interfaces, R/P ports, assembly/delegation connectors, data elements, ComSpecs and runnable access points. C/S, NV-Data, PR-Ports, and creating components or runnables are out of scope.
-- **Undo** restores the replaced bytes and modification times, if the files have not changed since. It lasts for the session only. If a rollback was incomplete, the window stays open on Code Check until **Undo** restores the files. Keep CURRENT under version control to recover across sessions.
-
-### Auto Fix in the terminal
+## Auto Fix in the terminal
 
 `--check-current` always ends with one line: `Auto Fix: available (N)`, `Auto Fix: no codegen errors to fix`, or `Auto Fix: blocked` followed by the reasons. Add `--auto-fix` to apply it:
 
