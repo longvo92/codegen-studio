@@ -6,17 +6,20 @@ import sys
 from copy import deepcopy
 from pathlib import Path
 
-from . import consistency, theme
+from . import consistency, theme, userrules
 from .fileio import write_text_atomic
+
+SCHEMA_VERSION = 2
 
 
 def defaults():
     return {
-        'schema_version': 1,
+        'schema_version': SCHEMA_VERSION,
         'appearance': {'language': 'en', 'theme': theme.LIGHT},
-        'display': {'comment': True, 'unimportant': True, 'hide_identical': False},
+        'display': {'comment': True, 'unimportant': True, 'hide_identical': False,
+                    'muted_rules': []},
         'compare': {'exclude': [], 'arxml_only': False,
-                    'custom_rules': [], 'check_consistency': False},
+                    'file_formats': [], 'check_consistency': False},
         'code_check': {'exclude': [], 'ignore_regex': '',
                        'policy': consistency.load_checker_config(None)},
         'report': {'theme': theme.DARK, 'enabled': True, 'max_diff_lines': 0},
@@ -36,37 +39,60 @@ def settings_path():
 
 
 # Settings that existed in an earlier release and were removed on purpose
-# (the variable-rename quick check, exit-zero mode). An old file that still
+# (the variable-rename quick check, exit-zero mode). A schema 1 file that still
 # carries one loads silently and the key is dropped, so the next save no longer
-# writes it; any OTHER unknown key is still an error, so a typo never passes
-# silently.
+# writes it; any OTHER unknown key (and any retired key in a schema 2 file) is
+# still an error, so a typo never passes silently.
 _RETIRED_KEYS = frozenset({
     ('compare', 'skip_var_renames'),
     ('compare', 'exit_zero'),
 })
 
 
-def _merge(base, supplied, location='config'):
+def _merge(base, supplied, location='config', retired=frozenset()):
     if not isinstance(supplied, dict):
         raise ValueError('{} must be an object'.format(location))
     for key, value in supplied.items():
         if key not in base:
             section = tuple(location.split('.')[1:]) + (key,)
-            if section not in _RETIRED_KEYS:
+            if section not in retired:
                 raise ValueError('unknown setting: {}.{}'.format(location, key))
             continue
         if isinstance(base[key], dict):
-            _merge(base[key], value, '{}.{}'.format(location, key))
+            _merge(base[key], value, '{}.{}'.format(location, key), retired)
         else:
             base[key] = value
 
 
+def _upgrade(supplied):
+    """``(settings, retired keys)`` with a schema 1 file brought to schema 2:
+    ``compare.custom_rules`` becomes ``compare.file_formats`` (consecutive rules
+    with one extension set share a format) and the retired keys are tolerated.
+    A schema 2 file is returned as it is; ``custom_rules`` there is an error."""
+    # a file without a version is a schema 1 file: the defaults used to supply it
+    if not isinstance(supplied, dict) or supplied.get('schema_version', 1) != 1:
+        return supplied, frozenset()
+    value = dict(supplied)
+    value['schema_version'] = SCHEMA_VERSION
+    compare = value.get('compare')
+    if isinstance(compare, dict) and 'custom_rules' in compare:
+        compare = dict(compare)
+        legacy = compare.pop('custom_rules')
+        if not isinstance(legacy, list):
+            raise ValueError('compare.custom_rules must be a list')
+        formats = userrules.from_legacy(legacy, strict=True)
+        compare['file_formats'] = userrules.formats_as_items(formats)
+        value['compare'] = compare
+    return value, _RETIRED_KEYS
+
+
 def validate(supplied):
-    """Settings merged over the defaults, or ``ValueError``. A retired legacy
-    key is dropped silently."""
+    """Settings merged over the defaults, or ``ValueError``. A schema 1 file is
+    upgraded (see :func:`_upgrade`); the result is always schema 2."""
+    supplied, retired = _upgrade(supplied)
     config = defaults()
-    _merge(config, supplied)
-    if type(config['schema_version']) is not int or config['schema_version'] != 1:
+    _merge(config, supplied, retired=retired)
+    if type(config['schema_version']) is not int or config['schema_version'] != SCHEMA_VERSION:
         raise ValueError('unsupported schema_version')
     if config['appearance']['language'] not in ('en', 'vi'):
         raise ValueError('appearance.language must be en or vi')
@@ -93,21 +119,11 @@ def validate(supplied):
     policy = config['code_check']['policy']
     consistency._validate_config(policy)
     consistency.validate_checker_regex(policy, config['code_check']['ignore_regex'])
-    rules = config['compare']['custom_rules']
-    if not isinstance(rules, list):
-        raise ValueError('compare.custom_rules must be a list')
-    from .userrules import _parse_rule
-    for rule in rules:
-        warnings = []
-        if isinstance(rule, dict) and 'extensions' in rule:
-            extensions = rule['extensions']
-            if extensions not in (None, '*') and (not isinstance(extensions, list) or
-                                                    not all(isinstance(ext, str) for ext in extensions)):
-                raise ValueError('custom rule extensions must be a list of strings')
-        if _parse_rule(rule, warnings) is None or warnings:
-            raise ValueError('invalid custom rule: {}'.format('; '.join(warnings)))
-        if set(rule) - {'name', 'pattern', 'replacement', 'extensions'}:
-            raise ValueError('unknown custom rule field')
+    muted = config['display']['muted_rules']
+    if not isinstance(muted, list) or not all(isinstance(v, str) and v for v in muted):
+        raise ValueError('display.muted_rules must be a list of nonempty strings')
+    config['compare']['file_formats'] = userrules.formats_as_items(
+        userrules.validate_formats(config['compare']['file_formats']))
     return config
 
 
@@ -222,6 +238,7 @@ class SettingsStore:
         return True
 
 
-def compile_rules(config):
-    from .userrules import _parse_rule
-    return tuple(_parse_rule(item, []) for item in config['compare']['custom_rules'])
+def settings_layer(config):
+    """The rule layer of the personal settings (``compare.file_formats``)."""
+    return userrules.RuleLayer('settings', 'settings',
+                               userrules.validate_formats(config['compare']['file_formats']))

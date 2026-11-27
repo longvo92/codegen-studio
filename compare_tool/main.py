@@ -24,7 +24,7 @@ from .fileio import write_text_atomic
 from .fix_suggestions import (AutoFixError, apply_auto_fix, auto_fix_suggestion, changed_files,
                               plan_auto_fix)
 from .report import consistency_advisories, model_overview, write_report
-from .view_model import SWC_DISPLAY, iface_kind, swc_item
+from .view_model import SWC_DISPLAY, iface_kind, rule_tally, swc_item
 from .scanner import (scan, summarize, summarize_a2l, summarize_ifaces,
                       summarize_rte, summarize_swcs)
 
@@ -220,6 +220,35 @@ def _consistency_target(item):
     return ' '.join(value for value in target if value) or '-'
 
 
+def _custom_rule_lines(results):
+    """Which custom rules explained hunks, and which were left out of a file
+    (never changes a verdict or an exit code; empty with no rules)."""
+    lines = []
+    tally = rule_tally(results)
+    if tally:
+        lines.append('Custom rules: ' + '; '.join(
+            '{} {} hunk(s) in {} file(s)'.format(t.rule, t.hunks, t.files) for t in tally))
+    skipped = [(rel, skip) for rel, r in sorted(results.items())
+               for skip in r.get('rule_skips', ())]
+    if skipped:
+        lines.append('Custom rules not applied:')
+        for rel, skip in skipped:
+            lines.append('  !! {} ({}): {} -- {}'.format(
+                rel, skip['side'], skip['rule'], skip['reason']))
+    return lines
+
+
+def _hunk_key(hunk):
+    """Hunk classification label: the kind, a custom hunk with its rule."""
+    if hunk.get('kind') == 'custom':
+        return 'custom ({})'.format(hunk.get('rule'))
+    return hunk.get('kind', 'unknown')
+
+
+def _kind_rank(key, order):
+    return (order.get(key.split(' ', 1)[0], len(order)), key)
+
+
 def summary_lines(results, counts, terminal=False, current_check=None):
     """Scan summary as plain-text lines the CLI prints: counts, uncompared
     paths, modified files and the AUTOSAR/A2L semantic rollups.
@@ -238,6 +267,7 @@ def summary_lines(results, counts, terminal=False, current_check=None):
             if r['status'] == 'error':
                 for note in r['notes']:
                     lines.append('  !! {} -- {}'.format(rel, note))
+    lines.extend(_custom_rule_lines(results))
     if terminal:
         overview = _terminal_overview_lines(results)
         if overview:
@@ -323,7 +353,7 @@ def summary_lines(results, counts, terminal=False, current_check=None):
 
 _HUNK_KIND_ORDER = (
     'real', 'moved', 'comment', 'rename', 'reorder',
-    'uuid', 'timestamp', 'sw-version', 'description', 'whitespace', 'mixed',
+    'uuid', 'timestamp', 'sw-version', 'description', 'whitespace', 'custom', 'mixed',
 )
 
 
@@ -337,7 +367,7 @@ def diagnostic_lines(results, arxml_only=False, exclude=(), user_rules=(),
     result so it cannot change a verdict, count or exit code.
     """
     hunk_counts = Counter(
-        h.get('kind', 'unknown')
+        _hunk_key(h)
         for result in results.values()
         for h in result.get('hunks', ())
     )
@@ -370,9 +400,8 @@ def diagnostic_lines(results, arxml_only=False, exclude=(), user_rules=(),
     lines.append('Hunk classification: {} total'.format(sum(hunk_counts.values())))
     if hunk_counts:
         order = {kind: index for index, kind in enumerate(_HUNK_KIND_ORDER)}
-        for kind, count in sorted(
-                hunk_counts.items(),
-                key=lambda item: (order.get(item[0], len(order)), item[0])):
+        for kind, count in sorted(hunk_counts.items(),
+                                  key=lambda item: _kind_rank(item[0], order)):
             lines.append('  {}: {}'.format(kind, count))
     else:
         lines.append('  (no text hunks; one-sided, binary or identical files only)')
@@ -389,12 +418,11 @@ def diagnostic_lines(results, arxml_only=False, exclude=(), user_rules=(),
     for rel, result in traced:
         hunks = result.get('hunks', ())
         content = 'binary' if result.get('binary') else 'text'
-        per_file = Counter(h.get('kind', 'unknown') for h in hunks)
+        per_file = Counter(_hunk_key(h) for h in hunks)
         hunk_summary = ', '.join(
             '{}={}'.format(kind, count)
-            for kind, count in sorted(
-                per_file.items(),
-                key=lambda item: (order.get(item[0], len(order)), item[0])))
+            for kind, count in sorted(per_file.items(),
+                                      key=lambda item: _kind_rank(item[0], order)))
         details = [
             'ruleset={}'.format(ruleset_for(rel)),
             content,
@@ -496,18 +524,21 @@ def _parser():
                     help='skip files matching this glob (relative path or bare '
                          'file name); repeatable. Example: --exclude compare_report.html')
     compare.add_argument('--rules', metavar='RULES.json', default=None,
-                    help='extra noise patterns as a JSON file, applied ON TOP '
-                         'of the built-in Embedded Coder rules (they are never '
-                         'replaced). A team on TargetLink or DaVinci can teach '
-                         'the tool its own generated churn without editing the '
-                         'source. Each rule is {"name", "pattern" (regex), '
-                         'optional "replacement", optional "extensions"}. A '
-                         'rule that cannot compile or matches the empty string is '
-                         'skipped with a warning; per file, a rule that would '
-                         'change the line count or rewrite most of a file is not '
+                    help='extra noise rules as a JSON file, applied ON TOP of the '
+                         'built-in Embedded Coder rules (never replacing them) and '
+                         'of the rules in --config. Rules are grouped by file '
+                         'format: {"version": 2, "file_formats": [{"name", "masks" '
+                         '(file-name globs), "rules": [...]}]}; a rule has a "type": '
+                         '"replace" ("pattern", optional "replacement"), "line" '
+                         '("pattern") or "block" ("start", "end" markers). The older '
+                         'list of {"name", "pattern", "extensions"} rules still '
+                         'loads. A rule that cannot compile or matches the empty '
+                         'string is skipped with a warning; per file, a rule that '
+                         'would change the line count, rewrite or ignore most of a '
+                         'file, or whose block markers do not pair up is not '
                          'applied and the file gets a note. A rule still hides '
-                         'whatever it matches, so keep patterns narrow. Applies '
-                         'to both the report and the viewer')
+                         'whatever it matches, so keep patterns narrow. Applies to '
+                         'both the report and the viewer')
     check.add_argument('--check-consistency', action='store_true',
                     help='enable the CLI-only CURRENT-tree RTE/ARXML '
                          'consistency check; disabled by default and not '
@@ -680,7 +711,7 @@ def main(argv=None):
                 settings['report']['enabled'] = True
             if args.export_config:
                 if args.rules:
-                    compare['custom_rules'] = userrules.read_items(args.rules)
+                    compare['file_formats'] = _merged_formats(ap, args, settings)
                 app_config.save(args.export_config, settings)
                 return 0
         args._app_config = settings
@@ -705,27 +736,58 @@ def main(argv=None):
             shutil.rmtree(zip_temp[0], ignore_errors=True)
 
 
-def _load_user_rules(ap, args):
-    """Load --rules, or () when not given. A file that cannot be read or parsed
-    is fatal (exit 2): the user asked for these filters, so silently running
-    without them could show the wrong verdict. A single MALFORMED rule inside a
-    readable file is not fatal -- it is skipped and warned about, so one typo
-    does not throw the whole file away."""
-    if not args.rules:
-        if args._app_config:
-            from .config import compile_rules
-            return compile_rules(args._app_config)
-        return ()
+def _read_project_formats(ap, args):
+    """``(formats, warnings)`` of the ``--rules`` file. A file that cannot be
+    read or is structurally wrong is fatal (exit 2): the user asked for these
+    filters, so silently running without them could show the wrong verdict. A
+    single MALFORMED rule inside a readable file is not fatal -- it is skipped
+    and warned about, so one typo does not throw the whole file away."""
     try:
-        rules, warnings = userrules.load(args.rules)
+        return userrules.load(args.rules)
     except (OSError, ValueError) as e:
         ap.error('--rules could not be read: {}'.format(e))
-    for w in warnings:
-        print('!! --rules: {}'.format(w), file=sys.stderr)
-    if not rules:
+
+
+def _merged_formats(ap, args, settings):
+    """``compare.file_formats`` for ``--export-config``: the settings formats,
+    then the ``--rules`` formats. A rule name used twice with different
+    definitions is a conflict (exit 2); the file would not mean what its
+    sources meant."""
+    from . import config as app_config
+    formats, load_warnings = _read_project_formats(ap, args)
+    layers = [app_config.settings_layer(settings),
+              userrules.RuleLayer('project', args.rules, formats)]
+    merged, conflicts = userrules.merge_layers(layers)
+    problems = load_warnings + conflicts
+    if problems:
+        ap.error('--rules cannot be exported: {}'.format('; '.join(problems)))
+    return userrules.formats_as_items(merged)
+
+
+def _load_user_rules(ap, args):
+    """``(rules, project_layer, warnings)``: the rules in force. The personal
+    settings (``--config``) and the ``--rules`` file are layers that add up;
+    ``project_layer`` is the ``--rules`` layer (None when not given) and is
+    never merged into the settings. Every warning (a skipped item, a name
+    clash) goes to stderr; ``warnings`` returns only the file's own, because
+    the viewer compiles the layers again and finds the clashes itself."""
+    layers, project, warnings = [], None, []
+    if args._app_config:
+        from .config import settings_layer
+        layers.append(settings_layer(args._app_config))
+    if args.rules:
+        formats, load_warnings = _read_project_formats(ap, args)
+        project = userrules.RuleLayer('project', args.rules, formats)
+        layers.append(project)
+        warnings.extend(load_warnings)
+    rules, conflicts = userrules.compile_layers(layers)
+    for w in warnings + conflicts:
+        print('!! custom rules: {}'.format(w), file=sys.stderr)
+    if project is not None and not any(spec.enabled for fmt in project.formats
+                                        if fmt.enabled for spec in fmt.rules):
         print('note: --rules loaded no usable rules from {}'.format(args.rules),
               file=sys.stderr)
-    return tuple(rules)
+    return rules, project, warnings
 
 
 def _run_current(ap, args, zip_temp):
@@ -839,10 +901,7 @@ def _run_settings(args, user_rules):
     return {
         'arxml_only': bool(args.arxml_only),
         'exclude': list(args.exclude),
-        'custom_rules': [{'name': r.name, 'pattern': r.regex.pattern,
-                          'replacement': r.replacement,
-                          'extensions': sorted(r.exts) if r.exts is not None else None}
-                         for r in user_rules],
+        'custom_rules': [userrules.describe(r) for r in user_rules],
         'check_consistency': bool(args.check_consistency or args.check_current),
         'consistency_config': args.consistency_config,
         'ignore_access_port_regex': args.ignore_access_port_regex,
@@ -860,7 +919,7 @@ def _run(ap, args, zip_temp):
             ap.error('--no-report cannot be combined with --qt/--viewer')
         if not (args.old_dir and args.new_dir):
             ap.error('--no-report requires both old_dir and new_dir')
-    user_rules = _load_user_rules(ap, args)
+    user_rules, project_rules, rules_warnings = _load_user_rules(ap, args)
     wants_viewer = _wants_viewer(args)
     if wants_viewer and (args.check_consistency or args.consistency_config or
                          args.ignore_access_port_regex):
@@ -893,7 +952,8 @@ def _run(ap, args, zip_temp):
         try:
             return run_viewer(old_dir, new_dir, exclude=args.exclude,
                               arxml_only=args.arxml_only, theme_name=args.theme,
-                              user_rules=user_rules if args.rules else None,
+                              project_rules=project_rules,
+                              rules_warnings=rules_warnings,
                               app_config=args._app_config)
         except ImportError as e:
             # a stdlib-only install (the .pyz, a locked-down box) has no Qt.

@@ -31,7 +31,11 @@ class TestConfig(unittest.TestCase):
         value = config.defaults()
         value['appearance']['language'] = 'vi'
         value['compare']['exclude'] = ['*.bak']
-        value['compare']['custom_rules'] = [{'name': 'example', 'pattern': 'abc'}]
+        value['compare']['file_formats'] = [{'name': 'C', 'masks': ['*.c', '*.h'], 'rules': [
+            {'name': 'example', 'type': 'replace', 'pattern': 'abc'},
+            {'name': 'banner', 'type': 'line', 'pattern': '^// gen'},
+            {'name': 'tool', 'type': 'block', 'start': 'BEGIN', 'end': 'END'}]}]
+        value['display']['muted_rules'] = ['example']
         value['code_check']['policy']['exceptions'] = [
             {'rule': 'orphan_access', 'reason': 'Đã kiểm tra', 'file': 'a.c'}]
         config.save(self.path, value)
@@ -58,8 +62,8 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.load(example)['repair'], config.defaults()['repair'])
 
     def test_bad_schema_duplicate_and_unknown_fields(self):
-        for content in ('schema_version: 2\n', 'schema_version: 1\nschema_version: 1\n',
-                        'schema_version: 1\nunknown: true\n'):
+        for content in ('schema_version: 3\n', 'schema_version: 1\nschema_version: 1\n',
+                        'schema_version: 1\nunknown: true\n', 'schema_version: 2\nunknown: true\n'):
             with self.subTest(content=content):
                 self.path.write_text(content, encoding='utf-8')
                 with self.assertRaises(ValueError):
@@ -85,6 +89,100 @@ class TestConfig(unittest.TestCase):
                 self.path.write_text(content, encoding='utf-8')
                 with self.assertRaises(ValueError):
                     config.load(self.path)
+
+    def test_retired_keys_are_errors_in_a_schema_2_file(self):
+        for content in ('schema_version: 2\ncompare:\n  exit_zero: true\n',
+                        'schema_version: 2\ncompare:\n  skip_var_renames: true\n',
+                        'schema_version: 2\ncompare:\n  custom_rules: []\n'):
+            with self.subTest(content=content):
+                self.path.write_text(content, encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    config.load(self.path)
+
+    def test_schema_1_custom_rules_upgrade_to_file_formats(self):
+        self.path.write_text(
+            "schema_version: 1\ncompare:\n  custom_rules:\n"
+            "    - {name: a, pattern: 'X[0-9]', extensions: [c, h]}\n"
+            "    - {name: b, pattern: 'Y[0-9]', replacement: Y, extensions: [c, h]}\n"
+            "    - {name: c, pattern: 'Z[0-9]'}\n", encoding='utf-8')
+        loaded = config.load(self.path)
+        self.assertEqual(loaded['schema_version'], 2)
+        self.assertNotIn('custom_rules', loaded['compare'])
+        formats = loaded['compare']['file_formats']
+        self.assertEqual([f['masks'] for f in formats], [['*.c', '*.h'], ['*']])
+        self.assertEqual([[r['name'] for r in f['rules']] for f in formats], [['a', 'b'], ['c']])
+        config.save(self.path, loaded)
+        text = self.path.read_text(encoding='utf-8')
+        self.assertIn('schema_version: 2', text)
+        self.assertNotIn('custom_rules', text)
+        self.assertEqual(config.load(self.path), loaded)
+
+    def test_a_file_without_a_version_is_schema_1(self):
+        self.path.write_text(
+            "compare:\n  exit_zero: true\n  custom_rules:\n"
+            "    - {name: a, pattern: 'X[0-9]'}\n    - {name: a, pattern: 'Y[0-9]'}\n",
+            encoding='utf-8')
+        loaded = config.load(self.path)
+        self.assertEqual(loaded['schema_version'], 2)
+        # a repeated name used to be accepted: both rules keep applying
+        rules = loaded['compare']['file_formats'][0]['rules']
+        self.assertEqual([r['name'] for r in rules], ['a', 'a (2)'])
+        self.assertEqual([r['pattern'] for r in rules], ['X[0-9]', 'Y[0-9]'])
+        self.path.write_text('compare:\n  bogus: 1\n', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            config.load(self.path)
+
+    def test_save_section_upgrades_a_schema_1_file(self):
+        self.path.write_text("schema_version: 1\ncompare:\n  custom_rules:\n"
+                             "    - {name: a, pattern: 'X[0-9]'}\n", encoding='utf-8')
+        store = config.SettingsStore(self.path)
+        self.assertTrue(store.save_section('display', {'muted_rules': ['a']}))
+        text = self.path.read_text(encoding='utf-8')
+        self.assertIn('schema_version: 2', text)
+        self.assertNotIn('custom_rules', text)
+        saved = config.load(self.path)
+        self.assertEqual(saved['display']['muted_rules'], ['a'])
+        self.assertEqual(saved['compare']['file_formats'][0]['rules'][0]['name'], 'a')
+
+    def test_invalid_rules_are_rejected(self):
+        legacy = "schema_version: 1\ncompare:\n  custom_rules:\n    - ITEM\n"
+        for item in ("{name: a, pattern: '('}", "{name: a, pattern: 'x*'}", "{name: a}",
+                     "{name: a, pattern: x1, bogus: 1}", "{pattern: x1}"):
+            with self.subTest(item=item):
+                self.path.write_text(legacy.replace('ITEM', item), encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    config.load(self.path)
+        bad = config.defaults()
+        for formats in ('x', [{'name': 'C', 'masks': []}], [{'name': 'C', 'masks': ['a/b']}],
+                        [{'name': 'C', 'masks': ['*'], 'rules': [
+                            {'name': 'a', 'type': 'block', 'start': 'S'}]}],
+                        [{'name': 'C', 'masks': ['*'], 'rules': [
+                            {'name': 'a', 'pattern': 'x1'}, {'name': 'a', 'pattern': 'y1'}]}]):
+            with self.subTest(formats=formats):
+                bad['compare']['file_formats'] = formats
+                with self.assertRaises(ValueError):
+                    config.validate(bad)
+        for muted in ('a', [''], [1]):
+            with self.subTest(muted=muted):
+                bad = config.defaults()
+                bad['display']['muted_rules'] = muted
+                with self.assertRaises(ValueError):
+                    config.validate(bad)
+
+    def test_settings_layer_and_example_files(self):
+        root = Path(__file__).resolve().parents[1] / 'examples'
+        value = config.defaults()
+        value['compare']['file_formats'] = [{'name': 'C', 'masks': ['*.c'], 'rules': [
+            {'name': 'a', 'pattern': 'x1'}]}]
+        layer = config.settings_layer(config.validate(value))
+        self.assertEqual((layer.source, layer.label), ('settings', 'settings'))
+        self.assertEqual(layer.formats[0].rules[0].name, 'a')
+        self.assertEqual(config.settings_layer(config.defaults()).formats, ())
+        from compare_tool import userrules
+        formats, warnings = userrules.load(root / 'rules.json', strict=True)
+        self.assertEqual(warnings, [])
+        self.assertEqual({r.type for f in formats for r in f.rules}, {'replace', 'line', 'block'})
+        self.assertEqual(config.load(root / 'app-settings.yaml')['compare']['file_formats'], [])
 
     def test_store_loads_defaults_and_rejects_an_invalid_file(self):
         self.assertEqual(config.SettingsStore(self.path).config, config.defaults())
@@ -211,7 +309,9 @@ class TestConfig(unittest.TestCase):
                 source.write_text(json.dumps(payload), encoding='utf-8')
                 self.assertEqual(main(['--config', str(self.path), '--rules', str(source),
                                        '--export-config', str(output)]), 0)
-                self.assertEqual(config.load(output)['compare']['custom_rules'], rules)
+                formats = config.load(output)['compare']['file_formats']
+                self.assertEqual(formats, [{'name': 'All files', 'masks': ['*'], 'rules': [
+                    {'name': 'build stamp', 'type': 'replace', 'pattern': 'STAMP_[0-9]+'}]}])
 
     def test_plain_cli_never_reads_personal_settings(self):
         old = Path(self.temp.name) / 'old'

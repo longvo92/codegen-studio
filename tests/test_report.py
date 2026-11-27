@@ -1233,5 +1233,62 @@ class TestMaxDiffLines(unittest.TestCase):
         self.assertIn('Modified', page)
 
 
+class TestCustomRulesInTheReport(unittest.TestCase):
+    """A custom rule shows by name; skips are notes; nothing changes a verdict."""
+
+    def _rules(self, *rules):
+        from compare_tool import userrules
+        layer = userrules.RuleLayer('project', 'rules.json', userrules.validate_formats(
+            [{'name': 'all', 'masks': ['*'], 'rules': list(rules)}]))
+        return userrules.compile_layers([layer])[0]
+
+    def _report(self, files, rules):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            o, n = Path(tmp) / 'old', Path(tmp) / 'new'
+            o.mkdir()
+            n.mkdir()
+            for rel, (old, new) in files.items():
+                (o / rel).write_text(old, encoding='utf-8')
+                (n / rel).write_text(new, encoding='utf-8')
+            results = scan(o, n, user_rules=rules)
+            return results, build_report(results, o, n)
+
+    def test_a_rule_only_file_hides_its_rows_under_the_rule_name(self):
+        rules = self._rules({'name': 'build-id', 'pattern': r'BUILD_\d+'})
+        results, page = self._report({'a.c': ('#define V BUILD_1\n', '#define V BUILD_2\n')}, rules)
+        self.assertEqual(results['a.c']['status'], 'ignorable-only')
+        self.assertIn('minor (build-id)', page)
+        self.assertIn('Custom rules: build-id 1 hunk(s) in 1 file(s)', page)
+
+    def test_rule_names_are_escaped(self):
+        rules = self._rules({'name': '<b>x</b>', 'pattern': r'BUILD_\d+'})
+        _, page = self._report({'a.c': ('int V = BUILD_1;\n', 'int V = BUILD_2;\n')}, rules)
+        self.assertNotIn('<b>x</b>', page)
+        self.assertIn('&lt;b&gt;x&lt;/b&gt;', page)
+
+    def test_a_skipped_rule_is_a_note_on_a_real_change_file(self):
+        rules = self._rules({'name': 'tool', 'type': 'block', 'start': 'BEGIN', 'end': 'END'})
+        old = 'int a;\n// BEGIN\nx\n// END\nint b;\n'
+        new = 'int a;\n// BEGIN\ny\nint b;\n'
+        results, page = self._report({'m.c': (old, new)}, rules)
+        self.assertEqual(results['m.c']['status'], 'real-change')
+        self.assertIn('Custom rule tool not applied to CURRENT:', page)
+        self.assertNotIn('Custom rules:', page)
+
+    def test_rules_never_change_the_counts_of_real_change_files(self):
+        files = {'a.c': ('int a = 1;\nint b = 2;\n', 'int a = 1;\nint b = 3;\n')}
+        _, plain = self._report(files, ())
+        _, with_rules = self._report(files, self._rules({'name': 'x', 'pattern': r'ZZZ\d'}))
+        counts = re.compile(r'<span class="badge[^>]*>[^<]*</span>')
+        self.assertEqual(counts.findall(plain), counts.findall(with_rules))
+        self.assertNotIn('Custom rules:', with_rules)
+
+    def test_the_old_kind_label_table_is_gone(self):
+        from compare_tool import report
+        self.assertFalse(hasattr(report, '_kind_label'))
+        self.assertFalse(hasattr(report, '_KIND_LABEL'))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,5 +1,5 @@
 # Portable CodeGen Studio settings; omitted keys use built-in defaults.
-schema_version: 1
+schema_version: 2
 appearance:
   language: en
   theme: light
@@ -7,10 +7,13 @@ display:
   comment: true
   unimportant: true
   hide_identical: false
+  # custom rules switched off in the viewer (by rule name)
+  muted_rules: []
 compare:
   exclude: []
   arxml_only: false
-  custom_rules: []
+  # noise rules per file format; see examples/rules.json for the shape
+  file_formats: []
   check_consistency: false
 code_check:
   exclude: []

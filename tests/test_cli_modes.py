@@ -474,6 +474,201 @@ class TestNoReport(unittest.TestCase):
         self.assertNotIn('same.c [identical]', output)
 
 
+def _formats(*formats):
+    return {'version': 2, 'file_formats': list(formats)}
+
+
+class TestCustomRulesCli(unittest.TestCase):
+    """`--config` (personal settings) and `--rules` (project file) add up."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.old, self.new = self.root / 'old', self.root / 'new'
+        self.old.mkdir()
+        self.new.mkdir()
+
+    def _file(self, root, rel, text):
+        (root / rel).write_text(text, encoding='utf-8')
+
+    def _rules(self, document, name='rules.json'):
+        path = self.root / name
+        path.write_text(json.dumps(document), encoding='utf-8')
+        return str(path)
+
+    def _run(self, *flags):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main([str(self.old), str(self.new), '--no-report', *flags])
+        return code, out.getvalue(), err.getvalue()
+
+    def _settings(self, formats, name='settings.yaml'):
+        try:
+            import yaml  # noqa: F401
+        except ImportError:
+            self.skipTest('PyYAML not installed')
+        from compare_tool import config
+        value = config.defaults()
+        value['compare']['file_formats'] = formats
+        path = self.root / name
+        config.save(path, value)
+        return str(path)
+
+    def test_global_and_project_rules_both_apply(self):
+        for root, stamp, tool in ((self.old, 'Build 100', 'T-1'), (self.new, 'Build 101', 'T-2')):
+            self._file(root, 'stamp.txt', stamp + '\n')
+            self._file(root, 'tool.log', 'id ' + tool + '\n')
+        settings = self._settings([{'name': 'text', 'masks': ['*.txt'],
+                                    'rules': [{'name': 'build', 'pattern': r'Build \d+'}]}])
+        rules = self._rules(_formats({'name': 'logs', 'masks': ['*.log'], 'rules': [
+            {'name': 'tool-id', 'pattern': r'T-\d'}]}))
+        code, output, errors = self._run('--config', settings, '--rules', rules)
+        self.assertEqual((code, errors), (0, ''))
+        self.assertIn('stamp.txt [ignorable-only]', output)
+        self.assertIn('tool.log [ignorable-only]', output)
+        self.assertIn('Custom noise rules: build, tool-id', output)
+        self.assertIn('Custom rules: build 1 hunk(s) in 1 file(s); tool-id 1 hunk(s) in 1 file(s)',
+                      output)
+        self.assertIn('custom (build): 1', output)
+        self.assertIn('stamp.txt [ignorable-only] ruleset=plain; text; 1 hunk(s): custom (build)=1',
+                      output)
+        code, _, _ = self._run('--config', settings)
+        self.assertEqual(code, 1)   # without the project file tool.log is a real change
+
+    def test_a_conflicting_name_warns_and_the_project_noise_stays_real(self):
+        self._file(self.old, 'a.txt', 'Build 1\n')
+        self._file(self.new, 'a.txt', 'Build 2\n')
+        self._file(self.old, 'b.log', 'id T-1\n')
+        self._file(self.new, 'b.log', 'id T-2\n')
+        settings = self._settings([{'name': 'text', 'masks': ['*.txt'],
+                                    'rules': [{'name': 'stamp', 'pattern': r'Build \d+'}]}])
+        rules = self._rules(_formats({'name': 'logs', 'masks': ['*.log'], 'rules': [
+            {'name': 'stamp', 'pattern': r'T-\d'}]}))
+        code, output, errors = self._run('--config', settings, '--rules', rules)
+        self.assertEqual(code, 1)
+        self.assertIn("!! custom rules: rule 'stamp' from", errors)
+        self.assertIn('the name is already used by settings', errors)
+        self.assertIn('b.log [real-change]', output)
+        self.assertIn('a.txt [ignorable-only]', output)
+
+    def test_an_identical_rule_in_both_layers_is_not_a_conflict(self):
+        document = _formats({'name': 'text', 'masks': ['*.txt'],
+                             'rules': [{'name': 'stamp', 'pattern': r'Build \d+'}]})
+        self._file(self.old, 'a.txt', 'Build 1\n')
+        self._file(self.new, 'a.txt', 'Build 2\n')
+        settings = self._settings(document['file_formats'])
+        code, _, errors = self._run('--config', settings, '--rules', self._rules(document))
+        self.assertEqual((code, errors), (0, ''))
+
+    def test_an_unterminated_block_is_a_visible_note_and_never_a_verdict(self):
+        self._file(self.old, 'm.c', 'int a;\n// BEGIN\nx\n// END\nint b;\n')
+        self._file(self.new, 'm.c', 'int a;\n// BEGIN\ny\nint b;\n')
+        rules = self._rules(_formats({'name': 'c', 'masks': ['*.c'], 'rules': [
+            {'name': 'tool', 'type': 'block', 'start': 'BEGIN', 'end': 'END'}]}))
+        out_json = self.root / 'out.json'
+        code, output, _ = self._run('--rules', rules, '--json', str(out_json))
+        self.assertEqual(code, 1)
+        self.assertIn('Custom rules not applied:', output)
+        self.assertIn('!! m.c (CURRENT): tool -- ', output)
+        doc = json.loads(out_json.read_text(encoding='utf-8'))
+        entry = next(f for f in doc['files'] if f['path'] == 'm.c')
+        self.assertEqual([(s['rule'], s['side']) for s in entry['rule_skips']],
+                         [('tool', 'CURRENT')])
+        self.assertTrue(entry['rule_skips'][0]['reason'])
+        self.assertEqual(doc['exit_code'], code)
+
+    def test_json_describes_rules_and_tags_custom_hunks(self):
+        self._file(self.old, 'a.txt', 'Build 1\n')
+        self._file(self.new, 'a.txt', 'Build 2\n')
+        rules = self._rules(_formats({'name': 'text', 'masks': ['*.txt', '*.log'], 'rules': [
+            {'name': 'stamp', 'pattern': r'Build \d+', 'replacement': 'Build'}]}))
+        out_json = self.root / 'out.json'
+        self.assertEqual(self._run('--rules', rules, '--json', str(out_json))[0], 0)
+        doc = json.loads(out_json.read_text(encoding='utf-8'))
+        self.assertEqual(doc['settings']['custom_rules'], [{
+            'name': 'stamp', 'type': 'replace', 'format': 'text', 'masks': ['*.txt', '*.log'],
+            'source': 'project', 'pattern': r'Build \d+', 'replacement': 'Build'}])
+        hunks = doc['files'][0]['hunks']
+        self.assertEqual([(h['kind'], h['rule']) for h in hunks], [('custom', 'stamp')])
+        self.assertNotIn('rule_skips', doc['files'][0])
+
+    def test_a_bad_rules_file_is_a_usage_error_but_a_bad_item_is_a_warning(self):
+        broken = self.root / 'broken.json'
+        broken.write_text('{not json', encoding='utf-8')
+        for content in ('{not json', '{"version": 3, "file_formats": []}', '"text"'):
+            broken.write_text(content, encoding='utf-8')
+            with self.subTest(content=content), self.assertRaises(SystemExit) as raised:
+                self._run('--rules', str(broken))
+            self.assertEqual(raised.exception.code, 2)
+        with self.assertRaises(SystemExit):
+            self._run('--rules', str(self.root / 'missing.json'))
+        rules = self._rules(_formats({'name': 'c', 'masks': ['*.c'], 'rules': [
+            {'name': 'bad', 'pattern': '('}, {'name': 'good', 'pattern': 'x1'}]}))
+        code, output, errors = self._run('--rules', rules)
+        self.assertEqual(code, 0)
+        self.assertIn("!! custom rules: rule 'bad'", errors)
+        self.assertIn('Custom noise rules: good', output)
+
+    def test_export_config_merges_settings_and_project_formats(self):
+        settings = self._settings([{'name': 'text', 'masks': ['*.txt'],
+                                    'rules': [{'name': 'stamp', 'pattern': r'Build \d+'}]}])
+        rules = self._rules(_formats({'name': 'text', 'masks': ['*.log'], 'rules': [
+            {'name': 'tool-id', 'pattern': r'T-\d'}]}))
+        out = self.root / 'resolved.yaml'
+        self.assertEqual(main(['--config', settings, '--rules', rules,
+                               '--export-config', str(out)]), 0)
+        from compare_tool import config
+        formats = config.load(out)['compare']['file_formats']
+        self.assertEqual([(f['name'], f['masks']) for f in formats],
+                         [('text', ['*.txt']), ('text (project)', ['*.log'])])
+        clash = self._rules(_formats({'name': 'logs', 'masks': ['*.log'], 'rules': [
+            {'name': 'stamp', 'pattern': r'T-\d'}]}), 'clash.json')
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            main(['--config', settings, '--rules', clash, '--export-config', str(self.root / 'x.yaml')])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn('--rules cannot be exported', err.getvalue())
+        self.assertFalse((self.root / 'x.yaml').exists())
+
+    def test_export_keeps_a_rule_enabled_in_the_project_that_is_disabled_in_the_settings(self):
+        settings = self._settings([{'name': 'text', 'masks': ['*.txt'], 'enabled': False,
+                                    'rules': [{'name': 'stamp', 'pattern': r'Build \d+'}]}])
+        rules = self._rules(_formats({'name': 'text', 'masks': ['*.txt'], 'rules': [
+            {'name': 'stamp', 'pattern': r'Build \d+'}]}))
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            main(['--config', settings, '--rules', rules,
+                  '--export-config', str(self.root / 'x.yaml')])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn('--rules cannot be exported', err.getvalue())
+
+    def test_a_legacy_rules_file_loses_nothing(self):
+        # unknown fields were ignored and a repeated name applied both rules
+        for root, text in ((self.old, 'Build 1 T-1\n'), (self.new, 'Build 2 T-2\n')):
+            (root / 'a.txt').write_text(text, encoding='utf-8')
+        rules = self._rules([{'name': 'r', 'pattern': r'Build \d', 'comment': 'stamps'},
+                             {'name': 'r', 'pattern': r'T-\d'}])
+        code, output, _ = self._run('--rules', rules)
+        self.assertEqual(code, 0)
+        self.assertIn('Custom noise rules: r, r (2)', output)
+
+    def test_the_viewer_gets_the_project_layer_and_its_warnings(self):
+        rules = self._rules(_formats({'name': 'c', 'masks': ['*.c'], 'rules': [
+            {'name': 'bad', 'pattern': '('}, {'name': 'good', 'pattern': 'x1'}]}))
+        with mock.patch('compare_tool.qtviewer.run_viewer', return_value=0) as launch, \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(main(['--qt', '--rules', rules]), 0)
+        kwargs = launch.call_args.kwargs
+        self.assertEqual(kwargs['project_rules'].source, 'project')
+        self.assertEqual([r.name for f in kwargs['project_rules'].formats for r in f.rules], ['good'])
+        self.assertEqual(len(kwargs['rules_warnings']), 1)
+        self.assertNotIn('user_rules', kwargs)
+        with mock.patch('compare_tool.qtviewer.run_viewer', return_value=0) as launch:
+            self.assertEqual(main(['--qt']), 0)
+        self.assertIsNone(launch.call_args.kwargs['project_rules'])
+
+
 class TestVersionFlag(unittest.TestCase):
     def test_version_prints_the_package_version_and_exits_zero(self):
         from compare_tool import __version__

@@ -13,8 +13,10 @@ from compare_tool.report import _char_diff, _swc_note
 from compare_tool.scanner import summarize
 from compare_tool.view_model import (A2L_KINDS, MUTED, SWC_DISPLAY, Row,
                                      a2l_kind_label, aligned_rows,
-                                     char_span, hunk_row_starts, mute_rows,
-                                     row_with)
+                                     char_span, has_visible_change, hunk_category,
+                                     hunk_label, hunk_row_starts, mode_of,
+                                     mute_rows, row_with, rule_tally,
+                                     stop_indexes)
 
 
 def _swc_change():
@@ -253,6 +255,90 @@ class TestMuteRows(unittest.TestCase):
         rows = self._rows(('minor', 'uuid'))
         mute_rows(rows, ['minor'])
         self.assertEqual(rows[0].mode, 'minor')
+
+
+def _hunk(kind, rule=None, start=0):
+    hunk = {'kind': kind, 'old_range': [start, start + 1], 'new_range': [start, start + 1]}
+    if rule:
+        hunk['rule'] = rule
+    return hunk
+
+
+class TestCustomRuleCategories(unittest.TestCase):
+    """Each custom rule is its own category: Unimportant never mutes it, and
+    muting one rule leaves the others and the built-in noise alone."""
+
+    def _rows(self):
+        return [Row(1, 'a', 1, 'b', 'minor', 'uuid'),
+                Row(2, 'a', 2, 'b', 'minor', 'custom', 'a'),
+                Row(3, 'a', 3, 'b', 'minor', 'custom', 'b'),
+                Row(4, 'a', 4, 'b', 'real', 'real')]
+
+    def test_categories_of_hunks(self):
+        self.assertEqual([hunk_category(h) for h in (
+            _hunk('real'), _hunk('moved'), _hunk('comment'), _hunk('uuid'),
+            _hunk('mixed'), _hunk('custom', 'a'))],
+            ['real', 'moved', 'comment', 'minor', 'minor', 'rule:a'])
+        self.assertEqual(mode_of('custom'), 'minor')
+        self.assertEqual(hunk_label(_hunk('custom', 'a')), 'a')
+        self.assertEqual(hunk_label(_hunk('uuid')), 'uuid')
+
+    def test_minor_leaves_custom_rows_and_a_rule_mutes_only_itself(self):
+        self.assertEqual([r.mode for r in mute_rows(self._rows(), ['minor'])],
+                         [MUTED, 'minor', 'minor', 'real'])
+        self.assertEqual([r.mode for r in mute_rows(self._rows(), ['rule:a'])],
+                         ['minor', MUTED, 'minor', 'real'])
+        self.assertEqual([r.mode for r in mute_rows(self._rows(), ['rule:a', 'rule:b'])],
+                         ['minor', MUTED, MUTED, 'real'])
+
+    def test_real_moved_and_junk_categories_are_never_muted(self):
+        out = mute_rows(self._rows(), ['real', 'moved', 'rule:', 'nonsense'])
+        self.assertEqual([r.mode for r in out], ['minor', 'minor', 'minor', 'real'])
+
+    def test_stop_indexes_skip_only_muted_categories(self):
+        hunks = [_hunk('real', start=0), _hunk('custom', 'a', 2), _hunk('uuid', start=4),
+                 _hunk('custom', 'b', 6)]
+        starts = [0, 2, 4, 6]
+        self.assertEqual(stop_indexes(hunks, starts), [0, 2, 4, 6])
+        self.assertEqual(stop_indexes(hunks, starts, ['minor']), [0, 2, 6])
+        self.assertEqual(stop_indexes(hunks, starts, ['rule:a']), [0, 4, 6])
+        self.assertEqual(stop_indexes(hunks, starts, ['real']), [0, 2, 4, 6])
+
+    def test_has_visible_change(self):
+        only_a = {'status': 'ignorable-only', 'hunks': [_hunk('custom', 'a')]}
+        mixed = {'status': 'ignorable-only', 'hunks': [_hunk('custom', 'a'), _hunk('uuid')]}
+        line_endings = {'status': 'ignorable-only', 'hunks': [], 'notes': ['line-endings']}
+        comments = {'status': 'comment-only', 'hunks': [_hunk('comment')]}
+        self.assertTrue(has_visible_change(only_a))
+        self.assertFalse(has_visible_change(only_a, ['rule:a']))
+        self.assertTrue(has_visible_change(only_a, ['minor']))
+        self.assertTrue(has_visible_change(mixed, ['rule:a']))
+        self.assertFalse(has_visible_change(mixed, ['rule:a', 'minor']))
+        self.assertTrue(has_visible_change(line_endings))
+        self.assertFalse(has_visible_change(line_endings, ['minor']))
+        self.assertFalse(has_visible_change(comments, ['comment']))
+        for status in ('real-change', 'added', 'deleted', 'error'):
+            self.assertTrue(has_visible_change({'status': status, 'hunks': []},
+                                               ['comment', 'minor', 'rule:a']))
+        self.assertFalse(has_visible_change({'status': 'identical', 'hunks': []}))
+
+    def test_rule_tally_is_deterministic_over_insertion_order(self):
+        results = {
+            'b.c': {'hunks': [_hunk('custom', 'y'), _hunk('custom', 'y', 3), _hunk('real')]},
+            'a.c': {'hunks': [_hunk('custom', 'x'), _hunk('uuid')]},
+            'c.c': {'hunks': [_hunk('custom', 'y')]},
+        }
+        expected = [('x', 1, 1), ('y', 3, 2)]
+        for order in (['a.c', 'b.c', 'c.c'], ['c.c', 'b.c', 'a.c'], ['b.c', 'c.c', 'a.c']):
+            shuffled = {rel: results[rel] for rel in order}
+            self.assertEqual([tuple(t) for t in rule_tally(shuffled)], expected)
+        self.assertEqual(rule_tally({}), [])
+
+    def test_aligned_rows_carry_the_rule(self):
+        hunks = [dict(_hunk('custom', 'a'), old_range=[1, 2], new_range=[1, 2])]
+        rows = aligned_rows(['x', 'old', 'z'], ['x', 'new', 'z'], hunks)
+        self.assertEqual([(r.kind, r.rule) for r in rows],
+                         [('equal', None), ('custom', 'a'), ('equal', None)])
 
 
 if __name__ == '__main__':
