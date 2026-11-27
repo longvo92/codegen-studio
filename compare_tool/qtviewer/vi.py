@@ -12,7 +12,6 @@ VI = {
     'Import Config…': 'Nhập config…',
     'Export Config…': 'Xuất config…',
     'Restore Defaults': 'Khôi phục mặc định',
-    'Embedded settings': 'Cài đặt nhúng',
     'Import policy file…': 'Nhập file policy…',
     'Patterns & names': 'Mẫu và tên',
     'Forbidden RTE prefixes': 'Tiền tố RTE bị cấm',

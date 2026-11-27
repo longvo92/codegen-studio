@@ -429,6 +429,16 @@ class MainWindow(AppShell):
         draft['appearance'].update(language=shown.language, theme=shown.theme)
         draft['display'].update(comment=shown.comment, unimportant=shown.unimportant,
                                 hide_identical=shown.hide_identical)
+        # options the dialog has no field for come from the file, not from the
+        # settings in use: a launch override (--arxml-only, --max-diff-lines...)
+        # must not be written back by an unrelated Save
+        try:
+            stored = self._settings.stored()
+        except (OSError, UnicodeError, ValueError):
+            stored = draft
+        draft['report'] = deepcopy(stored['report'])
+        draft['compare'].update(arxml_only=stored['compare']['arxml_only'],
+                                check_consistency=stored['compare']['check_consistency'])
         dialog = SettingsDialog(self, draft, self._text)
         if page:
             dialog.show_page(page)
@@ -447,6 +457,12 @@ class MainWindow(AppShell):
                 except (OSError, UnicodeError, ValueError) as exc:
                     QMessageBox.warning(self, self._text('Settings'), str(exc))
                     return
+                if not dialog._replaced_config:
+                    # the launch overrides stay in effect for this session
+                    self._settings.config['report'] = deepcopy(previous['report'])
+                    self._settings.config['compare'].update(
+                        arxml_only=previous['compare']['arxml_only'],
+                        check_consistency=previous['compare']['check_consistency'])
                 updated = self._config
                 if self._settings_error:
                     self._banner_message = ''

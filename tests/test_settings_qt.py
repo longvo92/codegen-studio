@@ -282,6 +282,27 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(win.exclude, ())
         self.assertEqual(app_config.load(path), value)
 
+    def test_save_never_writes_launch_overrides_of_options_the_dialog_hides(self):
+        value = app_config.defaults()
+        value['report']['max_diff_lines'] = 7
+        app_config.save(self.path, value)
+        launch = app_config.defaults()
+        launch['report'].update(theme='light', max_diff_lines=99)
+        launch['compare']['check_consistency'] = True
+        win = MainWindow(arxml_only=True, settings=SettingsStore(self.path), app_config=launch)
+        self.addCleanup(win.close)
+        self.assertTrue(win.arxml_only)
+        self.edit_dialog(win, QDialogButtonBox.Save)   # an unrelated change: language and theme
+        saved = app_config.load(self.path)
+        self.assertEqual(saved['appearance']['language'], 'vi')
+        self.assertFalse(saved['compare']['arxml_only'])
+        self.assertFalse(saved['compare']['check_consistency'])
+        self.assertEqual(saved['report'], value['report'])
+        # ... while the launch overrides stay in effect for this session
+        self.assertTrue(win.arxml_only)
+        self.assertEqual(win._config['report']['max_diff_lines'], 99)
+        self.assertTrue(win._config['compare']['check_consistency'])
+
     def test_scope_save_preserves_unreadable_settings_until_explicit_recovery(self):
         path = self.path
         original = b'schema_version: 999\ncompare:\n  exclude: [critical.c]\n'

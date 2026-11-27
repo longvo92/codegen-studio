@@ -120,6 +120,20 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(saved['compare']['exclude'], ['*.bak'])
         self.assertFalse(saved['display']['comment'])
 
+    def test_store_stored_ignores_launch_overrides(self):
+        self.assertEqual(config.SettingsStore(self.path).stored(), config.defaults())
+        value = config.defaults()
+        value['compare']['arxml_only'] = True
+        config.save(self.path, value)
+        store = config.SettingsStore(self.path)
+        store.config['compare']['arxml_only'] = False   # a launch override
+        self.assertTrue(store.stored()['compare']['arxml_only'])
+        self.path.write_text('schema_version: 1\nbogus: 1\n', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            store.stored()
+        store.recovering = True
+        self.assertEqual(store.stored(), config.defaults())
+
     def test_store_failed_write_leaves_the_settings_in_use(self):
         store = config.SettingsStore(self.path)
         before = config.defaults()

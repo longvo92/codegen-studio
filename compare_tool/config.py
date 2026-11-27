@@ -197,6 +197,14 @@ class SettingsStore:
         self._write(value, recover)
         self.config = value
 
+    def stored(self):
+        """The settings as saved in the file (defaults when there is none or
+        the store is recovering), without any launch override. Raises
+        ``ValueError`` and the like when the file cannot be read."""
+        if self.recovering or not self.path.exists():
+            return defaults()
+        return load(self.path)
+
     def save_section(self, section, values):
         """Persist ``values`` into one section of the file and nothing else.
 
