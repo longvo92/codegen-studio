@@ -97,48 +97,34 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(override._theme, theme.LIGHT)
         self.assertEqual(load_preferences(self.store).theme, theme.DARK)
 
-    def test_legacy_settings_keys_load_and_show_a_banner(self):
+    def test_retired_settings_keys_load_without_a_banner(self):
         path = Path(self.tmp.name) / 'legacy.yaml'
         path.write_text('schema_version: 1\ncompare:\n  exit_zero: true\n'
-                        '  exclude: [kept.c]\n', encoding='utf-8')
+                        '  skip_var_renames: true\n  exclude: [kept.c]\n', encoding='utf-8')
         store = YamlSettings(path)
         self.assertEqual(store.config['compare']['exclude'], ['kept.c'])
-        self.assertEqual(len(store.warnings), 1)
+        self.assertNotIn('exit_zero', store.config['compare'])
         win = MainWindow(settings=store)
         self.addCleanup(win.close)
-        self.assertFalse(win.banner.isHidden())
-        self.assertIn('compare.exit_zero is ignored', win.banner.text())
-        # a launch with two folders starts a scan, which resets the banner;
-        # the notice must survive it
+        self.assertTrue(win.banner.isHidden())
+        # a launch with two folders starts a scan, which resets the banner
         demo = Path(__file__).parent / 'fixtures' / 'demo'
         scanning = MainWindow(str(demo / 'old'), str(demo / 'new'),
                               settings=YamlSettings(path))
         self.addCleanup(scanning.close)
-        self.assertFalse(scanning.banner.isHidden())
-        self.assertIn('compare.exit_zero is ignored', scanning.banner.text())
-        # with a CLI --config the personal file is not in use: no notice
-        cli = MainWindow(settings=YamlSettings(path), app_config=app_config.defaults())
-        self.addCleanup(cli.close)
-        self.assertTrue(cli.banner.isHidden())
-
-    def test_cli_config_legacy_keys_reach_the_viewer_banner(self):
-        # the packaged viewer has no console: a --config warning printed to
-        # stderr alone would be invisible there
+        self.assertTrue(scanning.banner.isHidden())
+        # a legacy --config file reaches the viewer through main() the same way
         from compare_tool.main import main
-        legacy = Path(self.tmp.name) / 'team.yaml'
-        legacy.write_text('schema_version: 1\ncompare:\n  skip_var_renames: true\n',
-                          encoding='utf-8')
         with mock.patch('compare_tool.qtviewer.run_viewer', return_value=0) as launch, \
-                mock.patch('sys.stderr'):
-            self.assertEqual(main(['--qt', '--config', str(legacy)]), 0)
-        self.assertEqual(len(launch.call_args.kwargs['config_warnings']), 1)
+                mock.patch('sys.stderr') as stderr:
+            self.assertEqual(main(['--qt', '--config', str(path)]), 0)
+        stderr.write.assert_not_called()
         personal = Path(self.tmp.name) / 'personal.yaml'
         app_config.save(personal, app_config.defaults())
-        win = MainWindow(*launch.call_args.args, **launch.call_args.kwargs,
+        cli = MainWindow(*launch.call_args.args, **launch.call_args.kwargs,
                          settings=YamlSettings(personal))
-        self.addCleanup(win.close)
-        self.assertFalse(win.banner.isHidden())
-        self.assertIn('compare.skip_var_renames is ignored', win.banner.text())
+        self.addCleanup(cli.close)
+        self.assertTrue(cli.banner.isHidden())
 
     def test_invalid_settings_fall_back_to_defaults(self):
         for key in Preferences._fields:

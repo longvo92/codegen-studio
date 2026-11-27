@@ -110,7 +110,7 @@ def _resolve_recent_git(entry):
 class MainWindow(AppShell):
     def __init__(self, old=None, new=None, exclude=None, arxml_only=None,
                  theme_name=None, user_rules=None, *, settings=None,
-                 temporary_root=None, app_config=None, config_warnings=()):
+                 temporary_root=None, app_config=None):
         super().__init__()
         self._settings_error = ''
         try:
@@ -118,17 +118,8 @@ class MainWindow(AppShell):
         except (OSError, UnicodeError, ValueError) as exc:
             self._settings_error = str(exc)
             self._settings = YamlSettings(recovering=True)
-        # removed legacy keys dropped from the settings file in use: the CLI
-        # --config file's (``config_warnings``) when one was given, else the
-        # personal file's. The personal file's are moot under --config.
         if app_config is not None and isinstance(self._settings, YamlSettings):
             self._settings.config = deepcopy(app_config)
-            warnings = list(config_warnings)
-        elif isinstance(self._settings, YamlSettings):
-            warnings = list(self._settings.warnings)
-        else:
-            warnings = []
-        self._settings_notice = 'Settings: ' + '; '.join(warnings) if warnings else ''
         self._prefs = load_preferences(self._settings)
         self._text = Texts(self._prefs.language)
         self._init_shell(self._text, self._settings)
@@ -301,8 +292,6 @@ class MainWindow(AppShell):
             self._banner_message = 'Settings could not be loaded: ' + self._settings_error
             self.banner.setText(self._banner_message)
             self.banner.show()
-        else:
-            self._show_settings_notice()
 
         self._build_toolbar(tree_box)
         self._build_menus()
@@ -398,15 +387,6 @@ class MainWindow(AppShell):
             self._layouts[self._view_index] = bytes(self.saveState(LAYOUT_VERSION))
         self.window_state.layouts = {VIEW_KEYS[i]: state for i, state in self._layouts.items()}
 
-    def _show_settings_notice(self):
-        """Removed legacy settings keys: the settings still loaded, so this is
-        a notice, not a failure -- but it is never silent, and a new scan
-        clearing the banner must not take it away before Settings is saved."""
-        if self._settings_notice:
-            self._banner_message = self._settings_notice
-            self.banner.setText(self._banner_message)
-            self.banner.show()
-
     def _update_title(self):
         title = APP_NAME + ' — ' + self._text(('Code Check', 'Compare')[self.views.currentIndex()])
         if self.views.currentIndex() == COMPARE_VIEW and self._compare_name is not None:
@@ -468,12 +448,10 @@ class MainWindow(AppShell):
                     previous = self._config
                     self._settings.config = updated
                     self._config = updated
-                    if self._settings_error or self._settings_notice:
+                    if self._settings_error:
                         self._banner_message = ''
                         self.banner.hide()
                     self._settings_error = ''
-                    # the save rewrote the file without the removed keys
-                    self._settings_notice = ''
                     self._apply_preferences(dialog.preferences())
                     if previous['code_check'] != updated['code_check']:
                         # policy or scope changed: check again with them
@@ -1007,7 +985,6 @@ class MainWindow(AppShell):
         # a "rescan" banner belongs to the comparison that is gone
         self.banner.setVisible(False)
         self._banner_message = ''
-        self._show_settings_notice()
         self._set_state('idle', 'Ready')
         self._show_workspace(CHECK_VIEW)
         self.code_check.set_source(path)
@@ -1216,7 +1193,6 @@ class MainWindow(AppShell):
         self._remember_current_sources()
         self.banner.setVisible(False)
         self._banner_message = ''
-        self._show_settings_notice()
         self.tree.clear()
         self.summary.set_results({})
         self.diff.clear()
@@ -1726,7 +1702,7 @@ def _taskbar_identity():
 
 def run_viewer(old=None, new=None, exclude=None, arxml_only=None,
                theme_name=None, user_rules=None, *, temporary_root=None,
-               app_config=None, config_warnings=()):
+               app_config=None):
     app = QApplication.instance()
     owns = app is None
     if owns:
@@ -1734,8 +1710,7 @@ def run_viewer(old=None, new=None, exclude=None, arxml_only=None,
         app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     win = MainWindow(old, new, exclude, arxml_only, theme_name, user_rules,
-                     temporary_root=temporary_root, app_config=app_config,
-                     config_warnings=config_warnings)
+                     temporary_root=temporary_root, app_config=app_config)
     app.setWindowIcon(app_icon())
     win.show()
     return app.exec() if owns else 0
