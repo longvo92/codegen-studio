@@ -504,6 +504,10 @@ class TestCustomRulesCli(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def _settings(self, formats, name='settings.yaml'):
+        try:
+            import yaml  # noqa: F401
+        except ImportError:
+            self.skipTest('PyYAML not installed')
         from compare_tool import config
         value = config.defaults()
         value['compare']['file_formats'] = formats
