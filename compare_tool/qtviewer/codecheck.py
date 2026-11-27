@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QHeaderView, Q
                                QPushButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from .. import config as app_config
 from .. import theme
 from ..messages import Message
 from ..fix_suggestions import (AutoFixError, apply_auto_fix, auto_fix_suggestion, fail_counts,
@@ -26,7 +27,6 @@ from .diffpane import DiffEditor
 from .i18n import Texts
 from .highlight import CodeHighlighter
 from .icons import icon
-from .settings import (YamlSettings, load_code_check_defaults, preference_store)
 from .worker import CodeCheckWorker, TaskWorker
 
 
@@ -43,7 +43,6 @@ _COLUMNS = ['Result', 'Type', 'Problem', 'Location']
 @dataclass(frozen=True)
 class CheckContext:
     source: str
-    policy: str
     exclude: tuple
     ignore: str
 
@@ -55,15 +54,13 @@ class CodeCheckPage(QWidget):
     # an Auto Fix or Undo wrote into this folder (Compare results there are stale)
     written = Signal(str)
 
-    def __init__(self, parent=None, texts=None, *, settings=None,
+    def __init__(self, parent=None, texts=None, *, check_settings=None,
                  may_check=lambda: True, temporary_source=lambda _path: False,
                  may_write=lambda: False, repair_settings=lambda: {'codegen_root': '', 'xsd': ''}):
         super().__init__(parent)
         self._text = Texts() if texts is None else texts
-        self._settings = preference_store() if settings is None else settings
-        defaults = load_code_check_defaults(self._settings)
-        self.policy_path = defaults.config_path
-        self._run_policy_path = ''
+        # the ``code_check`` section of the settings in use: scope and policy
+        self.check_settings = check_settings or (lambda: app_config.defaults()['code_check'])
         self._status_text = 'NOT RUN'
         self._summary_text = 'Open a folder or ZIP (File menu, or drop it here) to check it.'
         self._count_text = 'No results yet'
@@ -94,7 +91,6 @@ class CodeCheckPage(QWidget):
         self.root = None
         self._rows = []
         self._status_role = 'state-idle'
-        self._run_config = ''
 
         # The page itself is the Code Check view's centre: verdict, findings and
         # coverage. Its other parts -- setup, evidence and the suggested fix --
@@ -249,15 +245,6 @@ class CodeCheckPage(QWidget):
         if self.can_run():
             self.start_check()
 
-    def set_policy_path(self, path):
-        if path != self.policy_path:
-            self.policy_path = path
-            self._inputs_changed()
-
-    def _inputs_changed(self):
-        if self.check is not None:
-            self.invalidate_check()
-
     def invalidate_check(self):
         self._set_status('STALE — run again', 'state-busy')
         self._drop_fix()
@@ -270,26 +257,22 @@ class CodeCheckPage(QWidget):
     def input_context(self):
         """Source plus the scope saved in Settings > Code Check."""
         source = self._source.strip()
-        scope = load_code_check_defaults(self._settings)
-        return CheckContext(str(Path(source).resolve()) if source else '', self.policy_path,
-                            tuple(line.strip() for line in scope.excludes.splitlines()
-                                  if line.strip()), scope.ignore_regex.strip())
+        scope = self.check_settings()
+        return CheckContext(str(Path(source).resolve()) if source else '',
+                            tuple(scope['exclude']), scope['ignore_regex'].strip())
 
     def start_check(self, context=None, *, baseline=None, config=None):
         context = context if isinstance(context, CheckContext) else self.input_context()
         if self.is_running() or not self.may_check() or not context.source:
             return
-        if config is None and isinstance(self._settings, YamlSettings) and not context.policy:
-            config = deepcopy(self._settings.config['code_check']['policy'])
+        if config is None:
+            config = deepcopy(self.check_settings()['policy'])
         self.cleanup()
         if baseline is None:
             self._fix_message = ''   # a new check, not the recheck after a write
         self.context = context
         self._recheck_baseline = baseline
-        source, config_path, exclude = context.source, context.policy, context.exclude
-        self._run_policy_path = config_path
-        self._run_config = str(Path(config_path).resolve()) if config_path else (
-            'Embedded settings' if config is not None else '')
+        source, exclude = context.source, context.exclude
         self._result_path = source
         self.result_source.setText(self._text('Results for: {}', source))
         self.result_source.show()
@@ -312,7 +295,7 @@ class CodeCheckPage(QWidget):
         self._set_status('RUNNING', 'state-busy')
         self._queued = False
         self.progress.show()
-        self.worker = CodeCheckWorker(source, config_path, exclude, context.ignore, self, config=config)
+        self.worker = CodeCheckWorker(source, config, exclude, context.ignore, self)
         self.worker.done.connect(self._done)
         self.worker.failed.connect(self._failed)
         self.worker.finished.connect(self._finished)

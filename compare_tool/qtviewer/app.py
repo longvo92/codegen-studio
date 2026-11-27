@@ -36,9 +36,7 @@ from .codecheck import CodeCheckPage
 from .dialogs import show_about, show_release_notes, show_user_guide
 from .diffpane import DiffPane
 from .i18n import Texts
-from .settings import (SettingsDialog, load_code_check_defaults, load_preferences,
-                       YamlSettings, preference_store, save_code_check_defaults,
-                       save_compare_visibility, save_preferences, save_settings_values)
+from .settings import Preferences, SettingsDialog
 from .icons import ACCENT, TINT, app_icon, icon, std_icon
 from .gitpicker import GitComparison, pick_commit, ref_label
 from .pickers import pick_folders
@@ -114,13 +112,13 @@ class MainWindow(AppShell):
         super().__init__()
         self._settings_error = ''
         try:
-            self._settings = preference_store() if settings is None else settings
+            self._settings = app_config_module.SettingsStore() if settings is None else settings
         except (OSError, UnicodeError, ValueError) as exc:
             self._settings_error = str(exc)
-            self._settings = YamlSettings(recovering=True)
-        if app_config is not None and isinstance(self._settings, YamlSettings):
+            self._settings = app_config_module.SettingsStore(recovering=True)
+        if app_config is not None:
             self._settings.config = deepcopy(app_config)
-        self._prefs = load_preferences(self._settings)
+        self._prefs = Preferences.from_config(self._config)
         self._text = Texts(self._prefs.language)
         self._init_shell(self._text, self._settings)
         self._theme = theme.set_current(theme_name or self._prefs.theme)
@@ -128,31 +126,24 @@ class MainWindow(AppShell):
         self._compare_name = None
         self._banner_message = ''
         self._state = ('idle', 'Ready')
-        self._config = self._settings.config if isinstance(self._settings, YamlSettings) else None
         self.old = old
         self.new = new
         # what the reviewer opened -- a .zip, not its unpacked temp copy -- so
         # Recent sources can open the same thing again
         self._old_origin, self._new_origin = old, new
         self._git_entry = None
-        if self._config is not None:
-            compare = self._config['compare']
-            if exclude is not None:
-                compare['exclude'] = list(exclude)
-            if arxml_only is not None:
-                compare['arxml_only'] = arxml_only
-            if user_rules is not None:
-                compare['custom_rules'] = [
-                    {'name': rule.name, 'pattern': rule.regex.pattern,
-                     'replacement': rule.replacement,
-                     'extensions': sorted(rule.exts) if rule.exts is not None else None}
-                    for rule in user_rules]
-            self._apply_compare_config()
-        else:
-            self.exclude = tuple(exclude or ())
-            self.arxml_only = bool(arxml_only)
-            self.include = _arxml_include() if self.arxml_only else ()
-            self.user_rules = tuple(user_rules or ())
+        compare = self._config['compare']
+        if exclude is not None:
+            compare['exclude'] = list(exclude)
+        if arxml_only is not None:
+            compare['arxml_only'] = arxml_only
+        if user_rules is not None:
+            compare['custom_rules'] = [
+                {'name': rule.name, 'pattern': rule.regex.pattern,
+                 'replacement': rule.replacement,
+                 'extensions': sorted(rule.exts) if rule.exts is not None else None}
+                for rule in user_rules]
+        self._apply_compare_config()
         self._raw_results = {}  # verdicts straight from the scan
         self.results = {}       # ... after the current compare rules
         self.worker = None
@@ -229,7 +220,8 @@ class MainWindow(AppShell):
         v.addWidget(self.diff, 1)
         self.compare_page = central
         # Code Check is the one ARXML writer: its Auto Fix and Undo buttons
-        self.code_check = CodeCheckPage(self, self._text, settings=self._settings,
+        self.code_check = CodeCheckPage(self, self._text,
+                                        check_settings=lambda: self._config['code_check'],
                                         may_check=lambda: not (self._arxml_writing() or
                                                                getattr(self, '_close_pending', False)),
                                         temporary_source=self._temporary_source,
@@ -417,6 +409,11 @@ class MainWindow(AppShell):
         self.counts_label.setStyleSheet('color:{}; padding:0 8px;'
                                         .format(theme.c('st-ign')))
 
+    @property
+    def _config(self):
+        """The settings in use (the store's, including launch overrides)."""
+        return self._settings.config
+
     def _apply_compare_config(self):
         compare = self._config['compare']
         self.exclude = tuple(compare['exclude'])
@@ -425,62 +422,51 @@ class MainWindow(AppShell):
         self.user_rules = app_config_module.compile_rules(self._config)
 
     def _show_settings(self, page=None, *_checked):
-        dialog = SettingsDialog(self, self._prefs._replace(theme=self._theme), self._text,
-                                policy_path=self.code_check.policy_path, config=self._config)
+        # the dialog edits a draft that holds what the window shows right now
+        # (display toggles, the effective theme), so Save keeps them as they are
+        draft = deepcopy(self._config)
+        shown = self._prefs._replace(theme=self._theme)
+        draft['appearance'].update(language=shown.language, theme=shown.theme)
+        draft['display'].update(comment=shown.comment, unimportant=shown.unimportant,
+                                hide_identical=shown.hide_identical)
+        dialog = SettingsDialog(self, draft, self._text)
         if page:
             dialog.show_page(page)
         try:
             if dialog.exec() == QDialog.Accepted:
-                if self._config is not None:
-                    if self._settings_error and not dialog._replaced_config:
-                        QMessageBox.warning(self, self._text('Settings'),
-                                            self._text('Import a valid config or restore defaults before saving.'))
-                        return
-                    if (self.worker and self.worker.isRunning()) or self.code_check.is_running() or self._arxml_writing():
-                        QMessageBox.warning(self, self._text('Settings'), self._text('Wait for the current task to finish.'))
-                        return
-                    try:
-                        updated = dialog.config()
-                        self._settings.save(updated, recover=dialog._replaced_config)
-                    except (OSError, UnicodeError, ValueError) as exc:
-                        QMessageBox.warning(self, self._text('Settings'), str(exc))
-                        return
-                    previous = self._config
-                    self._settings.config = updated
-                    self._config = updated
-                    if self._settings_error:
-                        self._banner_message = ''
-                        self.banner.hide()
-                    self._settings_error = ''
-                    self._apply_preferences(dialog.preferences())
-                    if previous['code_check'] != updated['code_check']:
-                        # policy or scope changed: check again with them
-                        self.code_check.invalidate_check()
-                        self.code_check.run()
-                    elif previous['repair'] != updated['repair']:
-                        # where the generated ARXML is, or the XSD: the check
-                        # itself still stands, only its repair is found again
-                        self.code_check.repair_settings_changed()
-                    if previous['compare'] != updated['compare'] and self._raw_results:
-                        self._raw_results = {}
-                        self.results = {}
-                        self.act_export.setEnabled(False)
-                        self._set_state('error', 'STALE — run again')
-                    self._apply_compare_config()
-                    return
-                prefs = dialog.preferences()
-                policy_path = dialog.policy_path()
-                saved = save_preferences(self._settings, prefs)
-                defaults = load_code_check_defaults(self._settings)
-                policy_saved = save_code_check_defaults(
-                    self._settings, defaults._replace(config_path=policy_path))
-                if policy_path != self.code_check.policy_path:
-                    self.code_check.set_policy_path(policy_path)
-                    self.code_check.run()   # a new policy: check again with it
-                self._apply_preferences(prefs)
-                if not (saved and policy_saved):
+                if self._settings_error and not dialog._replaced_config:
                     QMessageBox.warning(self, self._text('Settings'),
-                                        self._text('Settings could not be saved for the next launch.'))
+                                        self._text('Import a valid config or restore defaults before saving.'))
+                    return
+                if (self.worker and self.worker.isRunning()) or self.code_check.is_running() or self._arxml_writing():
+                    QMessageBox.warning(self, self._text('Settings'), self._text('Wait for the current task to finish.'))
+                    return
+                previous = self._config
+                try:
+                    self._settings.save(dialog.config(), recover=dialog._replaced_config)
+                except (OSError, UnicodeError, ValueError) as exc:
+                    QMessageBox.warning(self, self._text('Settings'), str(exc))
+                    return
+                updated = self._config
+                if self._settings_error:
+                    self._banner_message = ''
+                    self.banner.hide()
+                self._settings_error = ''
+                self._apply_preferences(dialog.preferences())
+                if previous['code_check'] != updated['code_check']:
+                    # policy or scope changed: check again with them
+                    self.code_check.invalidate_check()
+                    self.code_check.run()
+                elif previous['repair'] != updated['repair']:
+                    # where the generated ARXML is, or the XSD: the check
+                    # itself still stands, only its repair is found again
+                    self.code_check.repair_settings_changed()
+                if previous['compare'] != updated['compare'] and self._raw_results:
+                    self._raw_results = {}
+                    self.results = {}
+                    self.act_export.setEnabled(False)
+                    self._set_state('error', 'STALE — run again')
+                self._apply_compare_config()
         finally:
             dialog.deleteLater()
 
@@ -522,7 +508,7 @@ class MainWindow(AppShell):
         self._save_settings('appearance', {'theme': name})
 
     def _save_settings(self, section, values):
-        if not save_settings_values(self._settings, section, values):
+        if not self._settings.save_section(section, values):
             self.statusBar().showMessage(
                 self._text('Settings could not be saved for the next launch.'), 5000)
 
@@ -660,7 +646,6 @@ class MainWindow(AppShell):
         # the dialog's pages, each one menu click away
         self.act_settings_check = self._settings_page_action('Code Check policy…', 'code_check')
         self.act_settings_compare = self._settings_page_action('Compare rules…', 'compare')
-        self.act_settings_report = self._settings_page_action('Report options…', 'report')
 
         self.language_group = QActionGroup(self)
         for code, label in (('en', 'English'), ('vi', 'Tiếng Việt')):
@@ -749,7 +734,7 @@ class MainWindow(AppShell):
 
     def _repair_settings(self):
         """Settings > Code Check > ARXML repair: codegen output folder and XSD."""
-        return (self._config or app_config_module.defaults())['repair']
+        return self._config['repair']
 
     def _sync_view_actions(self):
         index = self.views.currentIndex()
@@ -771,7 +756,7 @@ class MainWindow(AppShell):
         theme_menu = self._submenu('Theme')
         theme_menu.addActions(self.theme_group.actions())
         self._add_menu('Settings', (self.act_settings, None, self.act_settings_check,
-                                    self.act_settings_compare, self.act_settings_report, None,
+                                    self.act_settings_compare, None,
                                     language, theme_menu))
         self._add_menu('Help', (self.act_guide, self.act_notes, None, self.act_about))
         self._sync_view_actions()
@@ -803,7 +788,8 @@ class MainWindow(AppShell):
         self._prefs = self._prefs._replace(comment=self.show_comment.isChecked(),
                                           unimportant=self.show_unimportant.isChecked())
         self._update_compare_visibility()
-        if not save_compare_visibility(self._settings, self._prefs):
+        if not self._settings.save_section('display', {'comment': self._prefs.comment,
+                                                       'unimportant': self._prefs.unimportant}):
             self.statusBar().showMessage(
                 self._text('Settings could not be saved for the next launch.'), 5000)
 
@@ -1342,7 +1328,7 @@ class MainWindow(AppShell):
         if not out:
             return
         try:
-            report_theme = self._config['report']['theme'] if self._config else self._theme
+            report_theme = self._config['report']['theme']
             # built from the raw scan, with both palettes so the reader can
             # still switch; the same writer as the CLI
             problems = write_report(
@@ -1350,7 +1336,7 @@ class MainWindow(AppShell):
                 arxml_only=self.arxml_only,
                 theme_name=report_theme, old_label=self._old_label,
                 new_label=self._new_label,
-                max_diff_lines=self._config['report']['max_diff_lines'] if self._config else 0)
+                max_diff_lines=self._config['report']['max_diff_lines'])
             if problems:
                 QMessageBox.warning(self, self._text('Report incomplete'), '\n'.join(problems))
                 return

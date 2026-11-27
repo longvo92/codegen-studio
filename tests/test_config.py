@@ -86,6 +86,51 @@ class TestConfig(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     config.load(self.path)
 
+    def test_store_loads_defaults_and_rejects_an_invalid_file(self):
+        self.assertEqual(config.SettingsStore(self.path).config, config.defaults())
+        self.path.write_text('schema_version: 1\nbogus: 1\n', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            config.SettingsStore(self.path)
+
+    def test_store_recovering_refuses_save_until_recovered(self):
+        self.path.write_text('schema_version: 1\nbogus: 1\n', encoding='utf-8')
+        store = config.SettingsStore(self.path, recovering=True)
+        self.assertEqual(store.config, config.defaults())
+        value = config.defaults()
+        value['appearance']['language'] = 'vi'
+        with self.assertRaises(ValueError):
+            store.save(value)
+        self.assertFalse(store.save_section('display', {'comment': False}))
+        self.assertIn('bogus', self.path.read_text(encoding='utf-8'))
+        store.save(value, recover=True)
+        self.assertFalse(store.recovering)
+        self.assertEqual(config.load(self.path)['appearance']['language'], 'vi')
+        self.assertEqual(store.config['appearance']['language'], 'vi')
+
+    def test_store_save_section_writes_only_that_section(self):
+        value = config.defaults()
+        value['compare']['exclude'] = ['*.bak']
+        config.save(self.path, value)
+        store = config.SettingsStore(self.path)
+        store.config['compare']['exclude'] = ['launch-override']   # --exclude
+        self.assertTrue(store.save_section('display', {'comment': False}))
+        self.assertEqual(store.config['compare']['exclude'], ['launch-override'])
+        self.assertFalse(store.config['display']['comment'])
+        saved = config.load(self.path)
+        self.assertEqual(saved['compare']['exclude'], ['*.bak'])
+        self.assertFalse(saved['display']['comment'])
+
+    def test_store_failed_write_leaves_the_settings_in_use(self):
+        store = config.SettingsStore(self.path)
+        before = config.defaults()
+        changed = config.defaults()
+        changed['appearance']['language'] = 'vi'
+        with mock.patch.object(config, 'save', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                store.save(changed)
+            self.assertFalse(store.save_section('appearance', {'language': 'vi'}))
+        self.assertEqual(store.config, before)
+
     def test_cli_loads_retired_keys_silently(self):
         self.path.write_text(LEGACY, encoding='utf-8')
         output = Path(self.temp.name) / 'resolved.yaml'

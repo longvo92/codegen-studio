@@ -15,11 +15,12 @@ from compare_tool.qtviewer.vi import VI
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 try:
-    from PySide6.QtCore import QSettings, QTimer
+    from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication, QDialogButtonBox
     from compare_tool.qtviewer.app import MainWindow
     from compare_tool.qtviewer.dialogs import published_release_notes
-    from compare_tool.qtviewer.settings import Preferences, SettingsDialog, YamlSettings, load_preferences
+    from compare_tool.config import SettingsStore
+    from compare_tool.qtviewer.settings import Preferences, SettingsDialog
     HAVE_QT = True
 except ImportError:
     HAVE_QT = False
@@ -49,8 +50,8 @@ class TestSettings(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.path = str(Path(self.tmp.name) / 'settings.ini')
-        self.store = QSettings(self.path, QSettings.IniFormat)
+        self.path = Path(self.tmp.name) / 'settings.yaml'
+        self.store = SettingsStore(self.path)
 
     def window(self, theme_name=None):
         win = MainWindow(theme_name=theme_name, settings=self.store)
@@ -64,7 +65,7 @@ class TestSettings(unittest.TestCase):
             dlg.language.setCurrentIndex(dlg.language.findData('vi'))
             dlg.theme.setCurrentIndex(dlg.theme.findData(theme.DARK))
             if policy is not None:
-                dlg.policy.setText(policy)
+                dlg.policy_editor.set_policy(policy)
             dlg.buttons.button(button).click()
 
         QTimer.singleShot(0, edit)
@@ -78,7 +79,7 @@ class TestSettings(unittest.TestCase):
 
         self.edit_dialog(win, QDialogButtonBox.Cancel)
         self.assertEqual(win._prefs, Preferences())
-        self.assertEqual(self.store.allKeys(), [])
+        self.assertFalse(self.path.exists())
         self.edit_dialog(win, QDialogButtonBox.Save)
         self.assertEqual(win.act_settings.text(), 'Cài đặt…')
         self.assertEqual(win.view_tabs.tabText(1), 'So sánh')
@@ -88,20 +89,20 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(win._theme, theme.DARK)
         win.close()
 
-        self.store = QSettings(self.path, QSettings.IniFormat)
+        self.store = SettingsStore(self.path)
         reopened = self.window()
         self.assertEqual(reopened._prefs, win._prefs)
         self.assertEqual(reopened._theme, theme.DARK)
         reopened.close()
         override = self.window(theme.LIGHT)
         self.assertEqual(override._theme, theme.LIGHT)
-        self.assertEqual(load_preferences(self.store).theme, theme.DARK)
+        self.assertEqual(Preferences.from_config(SettingsStore(self.path).config).theme, theme.DARK)
 
     def test_retired_settings_keys_load_without_a_banner(self):
         path = Path(self.tmp.name) / 'legacy.yaml'
         path.write_text('schema_version: 1\ncompare:\n  exit_zero: true\n'
                         '  skip_var_renames: true\n  exclude: [kept.c]\n', encoding='utf-8')
-        store = YamlSettings(path)
+        store = SettingsStore(path)
         self.assertEqual(store.config['compare']['exclude'], ['kept.c'])
         self.assertNotIn('exit_zero', store.config['compare'])
         win = MainWindow(settings=store)
@@ -110,7 +111,7 @@ class TestSettings(unittest.TestCase):
         # a launch with two folders starts a scan, which resets the banner
         demo = Path(__file__).parent / 'fixtures' / 'demo'
         scanning = MainWindow(str(demo / 'old'), str(demo / 'new'),
-                              settings=YamlSettings(path))
+                              settings=SettingsStore(path))
         self.addCleanup(scanning.close)
         self.assertTrue(scanning.banner.isHidden())
         # a legacy --config file reaches the viewer through main() the same way
@@ -122,7 +123,7 @@ class TestSettings(unittest.TestCase):
         personal = Path(self.tmp.name) / 'personal.yaml'
         app_config.save(personal, app_config.defaults())
         cli = MainWindow(*launch.call_args.args, **launch.call_args.kwargs,
-                         settings=YamlSettings(personal))
+                         settings=SettingsStore(personal))
         self.addCleanup(cli.close)
         self.assertTrue(cli.banner.isHidden())
 
@@ -135,29 +136,27 @@ class TestSettings(unittest.TestCase):
         self.assertFalse(win.banner.isHidden())
         self.assertIn('Settings could not be loaded', win.banner.text())
 
-    def test_invalid_settings_fall_back_to_defaults(self):
-        for key in Preferences._fields:
-            self.store.setValue(key, 'unrecognized')
-        self.assertEqual(self.window()._prefs, Preferences())
-
     def test_settings_is_shared_by_both_workspaces(self):
         win = self.window()
         win.views.setCurrentIndex(0)
         self.edit_dialog(win, QDialogButtonBox.Save)
         self.assertIs(win.views.currentWidget(), win.code_check)
-        dialog = SettingsDialog(win, win._prefs, win._text)
+        dialog = SettingsDialog(win, win._config, win._text)
+        self.addCleanup(dialog.deleteLater)
         self.assertEqual(dialog.windowTitle(), 'Cài đặt')
         self.assertEqual(dialog.buttons.button(QDialogButtonBox.Save).text(), 'Lưu')
 
-    def test_policy_path_is_saved_only_when_settings_are_accepted(self):
+    def test_policy_is_saved_only_when_settings_are_accepted(self):
         win = self.window()
-        policy = str(Path(self.tmp.name) / 'policy.yaml')
+        policy = app_config.defaults()['code_check']['policy']
+        policy['forbidden_functions'] = ['banned']
         self.edit_dialog(win, QDialogButtonBox.Cancel, policy)
-        self.assertEqual(win.code_check.policy_path, '')
-        self.assertEqual(self.store.allKeys(), [])
+        self.assertEqual(win.code_check.check_settings()['policy']['forbidden_functions'], [])
+        self.assertFalse(self.path.exists())
         self.edit_dialog(win, QDialogButtonBox.Save, policy)
-        self.assertEqual(win.code_check.policy_path, policy)
-        self.assertEqual(self.window().code_check.policy_path, policy)
+        self.assertEqual(win.code_check.check_settings()['policy']['forbidden_functions'], ['banned'])
+        self.assertEqual(SettingsStore(self.path).config['code_check']['policy']['forbidden_functions'],
+                         ['banned'])
 
     def test_cli_passes_only_explicit_theme_to_viewer(self):
         from compare_tool.main import main
@@ -168,8 +167,6 @@ class TestSettings(unittest.TestCase):
             self.assertEqual(launch.call_args.kwargs['theme_name'], 'dark')
 
     def test_repair_settings_live_on_the_code_check_page_and_keep_the_check(self):
-        path = Path(self.tmp.name) / 'settings.yaml'
-        self.store = YamlSettings(path)
         win = self.window()
         win.code_check.check = object()          # a finished check must not go stale
         win.code_check._set_status('PASS', 'state-ready')
@@ -183,40 +180,59 @@ class TestSettings(unittest.TestCase):
                 win.act_settings_check.trigger()
         changed.assert_called_once_with()
         self.assertEqual(win.code_check.status.text(), 'PASS')
-        self.assertEqual(app_config.load(path)['repair'],
+        self.assertEqual(app_config.load(self.path)['repair'],
                          {'codegen_root': '../work/codegen', 'xsd': 'C:/schema/AUTOSAR_00047.xsd'})
         self.assertEqual(win._repair_settings()['xsd'], 'C:/schema/AUTOSAR_00047.xsd')
-        dialog = SettingsDialog(win, win._prefs, win._text, config=win._config)
+        dialog = SettingsDialog(win, win._config, win._text)
         self.addCleanup(dialog.deleteLater)
         self.assertEqual(dialog.codegen_root.text(), '../work/codegen')
         dialog._restore_defaults()
         self.assertEqual((dialog.codegen_root.text(), dialog.repair_xsd.text()), ('', ''))
-        legacy = SettingsDialog(win, win._prefs, win._text)   # QSettings store: no YAML section
-        self.addCleanup(legacy.deleteLater)
-        self.assertFalse(legacy.repair.isVisibleTo(legacy))
 
-    def test_yaml_store_save_cancel_and_embedded_policy(self):
-        path = Path(self.tmp.name) / 'settings.yaml'
-        self.store = YamlSettings(path)
-        before = path.read_bytes() if path.exists() else None
+    def test_save_and_cancel_write_the_settings_file(self):
         win = self.window()
         self.edit_dialog(win, QDialogButtonBox.Cancel)
-        self.assertEqual(path.read_bytes() if path.exists() else None, before)
+        self.assertFalse(self.path.exists())
         self.edit_dialog(win, QDialogButtonBox.Save)
-        self.assertEqual(app_config.load(path)['appearance']['language'], 'vi')
-        self.assertEqual(YamlSettings(path).value('language'), 'vi')
-        self.assertEqual(win.code_check.policy_path, '')
+        self.assertEqual(app_config.load(self.path)['appearance']['language'], 'vi')
+        self.assertEqual(SettingsStore(self.path).config['appearance']['language'], 'vi')
+
+    def test_dialog_has_three_tabs_and_keeps_options_it_does_not_show(self):
+        value = app_config.defaults()
+        value['report'].update(theme='light', enabled=False, max_diff_lines=40)
+        value['compare'].update(arxml_only=True, check_consistency=True)
+        dialog = SettingsDialog(None, value, Texts('en'))
+        self.addCleanup(dialog.close)
+        self.assertEqual([dialog.tabs.tabText(i) for i in range(dialog.tabs.count())],
+                         ['General', 'Code Check', 'Compare'])
+        for name in ('report_theme', 'report_enabled', 'max_lines', 'arxml_only', 'check_consistency'):
+            self.assertFalse(hasattr(dialog, name), name)
+        self.assertEqual(dialog.config(), value)
+        # Export and Import carry them too; Restore Defaults resets them
+        out = Path(self.tmp.name) / 'exported.yaml'
+        with mock.patch('compare_tool.qtviewer.settings.QFileDialog.getSaveFileName',
+                        return_value=(str(out), '')):
+            dialog._export_config()
+        self.assertEqual(app_config.load(out), value)
+        other = SettingsDialog(None, app_config.defaults(), Texts('en'))
+        self.addCleanup(other.close)
+        with mock.patch('compare_tool.qtviewer.settings.QFileDialog.getOpenFileName',
+                        return_value=(str(out), '')):
+            other._import_config()
+        self.assertEqual(other.config(), value)
+        other._restore_defaults()
+        self.assertEqual(other.config(), app_config.defaults())
 
     def test_cli_scan_overrides_are_the_settings_draft_and_stale_baseline(self):
         from compare_tool.main import main
-        path = Path(self.tmp.name) / 'settings.yaml'
+        path = self.path
         app_config.save(path, app_config.defaults())
         rule_file = Path(self.tmp.name) / 'rules.json'
         rule_file.write_text('{"rules": [{"name": "stamp", "pattern": "STAMP_[0-9]+"}]}', encoding='utf-8')
         with mock.patch('compare_tool.qtviewer.run_viewer', return_value=0) as launch:
             self.assertEqual(main(['--qt', '--exclude', '*.c',
                                    '--rules', str(rule_file)]), 0)
-        win = MainWindow(*launch.call_args.args, **launch.call_args.kwargs, settings=YamlSettings(path))
+        win = MainWindow(*launch.call_args.args, **launch.call_args.kwargs, settings=SettingsStore(path))
         self.addCleanup(win.close)
         self.assertEqual(app_config.load(path), app_config.defaults())
         win.show_comment.trigger()
@@ -225,7 +241,7 @@ class TestSettings(unittest.TestCase):
         self.assertFalse(saved['display']['comment'])
         self.assertFalse(saved['display']['unimportant'])
         self.assertEqual(saved['compare'], app_config.defaults()['compare'])
-        self.assertEqual(load_preferences(YamlSettings(path)), win._prefs)
+        self.assertEqual(Preferences.from_config(SettingsStore(path).config), win._prefs)
         # View > Hide identical saves its own key; the dialog carries it through
         win.act_hide_identical.trigger()
         self.assertTrue(app_config.load(path)['display']['hide_identical'])
@@ -254,20 +270,20 @@ class TestSettings(unittest.TestCase):
 
     def test_explicit_negative_gui_flags_override_personal_config(self):
         from compare_tool.main import main
-        path = Path(self.tmp.name) / 'settings.yaml'
+        path = self.path
         value = app_config.defaults()
         value['compare'].update(arxml_only=True, exclude=['*.c'])
         app_config.save(path, value)
         with mock.patch('compare_tool.qtviewer.run_viewer', return_value=0) as launch:
             self.assertEqual(main(['--qt', '--no-arxml-only', '--clear-exclude']), 0)
-        win = MainWindow(*launch.call_args.args, **launch.call_args.kwargs, settings=YamlSettings(path))
+        win = MainWindow(*launch.call_args.args, **launch.call_args.kwargs, settings=SettingsStore(path))
         self.addCleanup(win.close)
         self.assertFalse(win.arxml_only)
         self.assertEqual(win.exclude, ())
         self.assertEqual(app_config.load(path), value)
 
     def test_scope_save_preserves_unreadable_settings_until_explicit_recovery(self):
-        path = Path(self.tmp.name) / 'settings.yaml'
+        path = self.path
         original = b'schema_version: 999\ncompare:\n  exclude: [critical.c]\n'
         path.write_bytes(original)
         with mock.patch('compare_tool.config.settings_path', return_value=path):
@@ -284,7 +300,8 @@ class TestSettings(unittest.TestCase):
         warning.assert_called_once()   # recovery required before saving
         self.assertEqual(path.read_bytes(), original)
 
-        dialog = SettingsDialog(win, win._prefs, win._text, config=win._config)
+        dialog = SettingsDialog(win, win._config, win._text)
+        self.addCleanup(dialog.deleteLater)
         with mock.patch('compare_tool.qtviewer.settings.QFileDialog.getSaveFileName',
                         return_value=(str(path), '')), mock.patch(
                             'compare_tool.qtviewer.settings.QMessageBox.warning') as warning:
@@ -317,7 +334,7 @@ class TestSettings(unittest.TestCase):
         policy['no_rte_expected'] = 'Library-only code'
         config = app_config.defaults()
         config['code_check']['policy'] = policy
-        dialog = SettingsDialog(None, Preferences(), Texts('en'), config=config)
+        dialog = SettingsDialog(None, config, Texts('en'))
         self.addCleanup(dialog.close)
         self.assertFalse(hasattr(dialog, 'policy_data'))
         self.assertEqual(dialog.policy_editor.policy(), policy)
@@ -349,11 +366,13 @@ class TestSettings(unittest.TestCase):
         path = Path(self.tmp.name) / 'policy.json'
         path.write_text('{"rules": {"orphan_access": "off"}, '
                         '"forbidden_functions": ["UnsafeCall"]}', encoding='utf-8')
-        dialog = SettingsDialog(None, Preferences(), Texts('vi'))
+        dialog = SettingsDialog(None, app_config.defaults(), Texts('vi'))
         self.addCleanup(dialog.close)
+        self.assertEqual(dialog.import_policy.text(), 'Nhập file policy…')
         with mock.patch('compare_tool.qtviewer.settings.QFileDialog.getOpenFileName',
-                        return_value=(str(path), '')):
-            dialog._pick_policy()
+                        return_value=(str(path), '')) as pick:
+            dialog.import_policy.click()
+        self.assertEqual(pick.call_args.args[2], '')   # first import: no folder yet
         self.assertEqual(dialog.policy_editor.rules['orphan_access'].currentData(), 'off')
         self.assertEqual(dialog.policy_editor.lists['forbidden_functions'].item(0).text(),
                          'UnsafeCall')
@@ -366,48 +385,18 @@ class TestSettings(unittest.TestCase):
         bad.write_text('{"rules": {"orphan_access": "invalid"}}', encoding='utf-8')
         before = dialog.policy_editor.policy()
         with mock.patch('compare_tool.qtviewer.settings.QFileDialog.getOpenFileName',
-                        return_value=(str(bad), '')):
+                        return_value=(str(bad), '')) as pick:
             with mock.patch('compare_tool.qtviewer.settings.QMessageBox.warning') as warning:
                 dialog._pick_policy()
         warning.assert_called_once()
+        self.assertEqual(pick.call_args.args[2], str(path.parent))   # starts where the last import was
         self.assertEqual(dialog.policy_editor.policy(), before)
 
-    def test_legacy_migration_embeds_policy_once(self):
-        legacy = QSettings(str(Path(self.tmp.name) / 'legacy.ini'), QSettings.IniFormat)
-        legacy.setValue('language', 'vi')
-        policy = Path(self.tmp.name) / 'policy.yaml'
-        policy.write_text('rules:\n  orphan_access: off\n', encoding='utf-8')
-        legacy.setValue('code_check/defaults', {'config_path': str(policy),
-                                                'excludes': '*.tmp', 'ignore_regex': ''})
-        legacy.sync()
-        destination = Path(self.tmp.name) / 'migrated.yaml'
-        with mock.patch('compare_tool.qtviewer.settings.QSettings', return_value=legacy):
-            store = YamlSettings(destination)
-        self.assertEqual(store.config['appearance']['language'], 'vi')
-        self.assertEqual(store.config['code_check']['exclude'], ['*.tmp'])
-        self.assertEqual(store.config['code_check']['policy']['rules']['orphan_access'], 'off')
-        self.assertTrue(destination.exists())
-
-    def test_yaml_save_failure_keeps_applied_settings(self):
-        path = Path(self.tmp.name) / 'settings.yaml'
-        with mock.patch('compare_tool.qtviewer.settings.QSettings') as legacy:
-            legacy.return_value.allKeys.return_value = []
-            store = YamlSettings(path)
-        old = store.config['appearance']['language']
-        store.setValue('language', 'vi')
-        with mock.patch('compare_tool.qtviewer.settings.app_config.save', side_effect=OSError('disk full')):
-            with self.assertRaises(OSError):
-                store.sync()
-        self.assertEqual(store.config['appearance']['language'], old)
-
     def test_code_check_scope_lives_in_settings_and_reruns_the_check(self):
-        path = Path(self.tmp.name) / 'settings.yaml'
-        with mock.patch('compare_tool.qtviewer.settings.QSettings') as legacy:
-            legacy.return_value.allKeys.return_value = []
-            self.store = YamlSettings(path)
+        path = self.path
         win = self.window()
         self.assertFalse(hasattr(win.code_check, 'excludes'))   # no editor on the screen
-        dialog = SettingsDialog(win, win._prefs, win._text, config=win._config)
+        dialog = SettingsDialog(win, win._config, win._text)
         self.addCleanup(dialog.close)
         self.assertTrue(dialog.check_scope.isVisibleTo(dialog) or not dialog.isVisible())
 

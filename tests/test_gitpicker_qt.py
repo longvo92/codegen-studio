@@ -8,6 +8,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import Mock, patch
 
+from qtsupport import temp_store
 from test_gitsource import _git, _git_available, _graph_fixture
 
 from compare_tool import gitsource
@@ -94,7 +95,7 @@ class TestGitPicker(unittest.TestCase):
                 viewport, QContextMenuEvent(QContextMenuEvent.Mouse, pos, viewport.mapToGlobal(pos)))
 
     def test_pair_menu_and_direction_drive_scan_and_html(self):
-        win = MainWindow(settings=Mock(value=lambda _key, default: default))
+        win = MainWindow(settings=temp_store(self))
         win.setAttribute(Qt.WA_DontShowOnScreen)
         self.addCleanup(win.close)
         dlg = self.dialog(win)
@@ -134,7 +135,7 @@ class TestGitPicker(unittest.TestCase):
             self.assertIn('v2.0', report)
 
     def test_recent_git_entry_resolves_the_commits_again(self):
-        win = MainWindow(settings=Mock(value=lambda _key, default: default))
+        win = MainWindow(settings=temp_store(self))
         win.setAttribute(Qt.WA_DontShowOnScreen)
         self.addCleanup(win.close)
         entry = git_entry(self.folder, self.graph['base'].sha, self.graph['head'].sha)
@@ -147,7 +148,7 @@ class TestGitPicker(unittest.TestCase):
         self.assertEqual(win.window_state.recent[0], entry)
 
     def test_recent_git_entry_with_a_vanished_commit_fails_loudly(self):
-        win = MainWindow(settings=Mock(value=lambda _key, default: default))
+        win = MainWindow(settings=temp_store(self))
         win.setAttribute(Qt.WA_DontShowOnScreen)
         self.addCleanup(win.close)
         with patch('compare_tool.qtviewer.app.QMessageBox.critical') as critical:
@@ -159,7 +160,7 @@ class TestGitPicker(unittest.TestCase):
         self.assertEqual(win._state[0], 'idle')
 
     def test_working_tree_action_includes_uncommitted_content(self):
-        win = MainWindow(settings=Mock(value=lambda _key, default: default))
+        win = MainWindow(settings=temp_store(self))
         win.setAttribute(Qt.WA_DontShowOnScreen)
         self.addCleanup(win.close)
         dlg = self.dialog(win)
@@ -299,7 +300,7 @@ class TestGitPicker(unittest.TestCase):
             self.assertFalse(dlg.model.lanes.pending)
 
     def test_second_export_failure_keeps_previous_sources(self):
-        win = MainWindow(settings=Mock(value=lambda _key, default: default))
+        win = MainWindow(settings=temp_store(self))
         self.addCleanup(win.close)
         previous = (self.folder, self.folder)
         win.old, win.new = previous
