@@ -115,7 +115,7 @@ def assess_fix(root, master, source, original, config=None, exclude=(), ignore=N
         from .arxml_handler.arxml_parser import PatcherError
         from .arxml_handler.patch_engine import prepare_patch
     except ImportError:
-        return blocked("ARXML repair requires lxml. Install codegen-compare-tool[arxml].")
+        return blocked("ARXML repair requires lxml. Install codegen-studio[arxml].")
     try:
         root, master, source = Path(root).resolve(), Path(master), Path(source)
         try:
@@ -214,7 +214,7 @@ def assess_auto_fix(root, original, config=None, exclude=(), ignore=None, *,
     try:
         from .arxml_handler import scan  # noqa: F401  -- lxml is needed to plan at all
     except ImportError:
-        return FixAssessment(Message("ARXML repair requires lxml. Install codegen-compare-tool[arxml]."))
+        return FixAssessment(Message("ARXML repair requires lxml. Install codegen-studio[arxml]."))
     from .fix_sources import detect_fix_sources
 
     sources = detect_fix_sources(root, original, exclude, codegen_root=codegen_root)
@@ -359,7 +359,7 @@ def plan_auto_fix(root, check, config=None, exclude=(), ignore=None, *,
     try:
         from .arxml_handler import scan  # noqa: F401  -- lxml is needed to plan at all
     except ImportError:
-        fix.blockers.append(Message("Auto Fix requires lxml. Install codegen-compare-tool[arxml]."))
+        fix.blockers.append(Message("Auto Fix requires lxml. Install codegen-studio[arxml]."))
         return fix
     try:
         fix.fingerprint = _fingerprint(root, exclude)

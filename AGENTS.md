@@ -1,6 +1,6 @@
 # CodeGen Studio
 
-Compare AUTOSAR MATLAB/Simulink generated-code folders or ZIPs, check RTE/ARXML consistency and patch ARXML, filtering only proven generator noise. Package `compare_tool` (`codegen-compare-tool`).
+Compare AUTOSAR MATLAB/Simulink generated-code folders or ZIPs, check RTE/ARXML consistency and patch ARXML, filtering only proven generator noise. Package `compare_tool` (`codegen-studio`).
 
 ## Layout
 - `compare_tool/`: comparison core (`diff_engine.py`, `scanner.py`, `*_rules.py`), reports (`report.py`), consistency checks (`consistency.py`), `arxml_handler/`, PySide6 viewer `qtviewer/`.

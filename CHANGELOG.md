@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- **Renamed to CodeGen Studio everywhere.** The repository moved to `github.com/longvo92/codegen-studio` (old links redirect), the Python distribution is `codegen-studio` (for example `pip install "codegen-studio[viewer]"`), and JSON and SARIF reports name the tool `codegen-studio`. Scripts that match the old `codegen-compare-tool` value in a report's `tool` field must be updated. The `compare-tool` command, `compare-tool.exe` and the `compare_tool` package are unchanged.
+
 ## [6.0.0] — 2026-11-28
 
 ### Changed
@@ -712,4 +718,4 @@ First stable release.
 
 ## [0.4.0] and earlier
 
-See the [release history](https://github.com/longvo92/codegen-compare-tool/releases).
+See the [release history](https://github.com/longvo92/codegen-studio/releases).

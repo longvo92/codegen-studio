@@ -127,7 +127,7 @@ compare-tool --check-current Current --auto-fix
 - ZIP input is refused (exit `2`). There is no undo in the terminal: keep CURRENT under version control.
 - The codegen output folder and XSD come from the `repair` section of `--config`. Deciding Auto Fix stages the generated ARXML and checks a temporary copy of CURRENT, so `--check-current` takes longer when there are codegen errors.
 
-Auto Fix needs `lxml`. The Windows executable bundles it. For source installs use `pip install "codegen-compare-tool[arxml]"`. For the
+Auto Fix needs `lxml`. The Windows executable bundles it. For source installs use `pip install "codegen-studio[arxml]"`. For the
 zipapp install `lxml>=5.3,<7` into the Python environment running it.
 
 ## What counts as noise

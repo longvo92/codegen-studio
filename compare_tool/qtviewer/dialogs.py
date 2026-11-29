@@ -22,7 +22,7 @@ ABOUT_HTML = """
 <p>Author: <b>Long Vo Thien</b> &middot; MIT License<br>
 Built with Python and PySide6</p>
 <p><a style="color:{link};"
-href="https://github.com/longvo92/codegen-compare-tool">github.com/longvo92/codegen-compare-tool</a></p>
+href="https://github.com/longvo92/codegen-studio">github.com/longvo92/codegen-studio</a></p>
 """
 
 ABOUT_HTML_VI = """
@@ -31,16 +31,16 @@ ABOUT_HTML_VI = """
 <p>Tác giả: <b>Long Vo Thien</b> &middot; MIT License<br>
 Phát triển bằng Python và PySide6</p>
 <p><a style="color:{link};"
-href="https://github.com/longvo92/codegen-compare-tool">github.com/longvo92/codegen-compare-tool</a></p>
+href="https://github.com/longvo92/codegen-studio">github.com/longvo92/codegen-studio</a></p>
 """
 
 _NO_NOTES = ('The release notes (CHANGELOG.md) are not shipped with this '
              'install.\n\nSee the releases page:\n'
-             'https://github.com/longvo92/codegen-compare-tool/releases')
+             'https://github.com/longvo92/codegen-studio/releases')
 
 _NO_GUIDE = ('The user guide is not shipped with this install.\n\n'
              'Read it on GitHub:\n'
-             'https://github.com/longvo92/codegen-compare-tool/blob/main/resources/help/user_guide.md')
+             'https://github.com/longvo92/codegen-studio/blob/main/resources/help/user_guide.md')
 
 _RELEASE_HEADING = re.compile(r'## \[\d+\.\d+\.\d+\][ \t]+[-—][ \t]+\d{4}-\d{2}-\d{2}[ \t]*')
 
