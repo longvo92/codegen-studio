@@ -165,7 +165,7 @@ def build_current(check, root, exit_code, label=None, policy=None, settings=None
     doc = {
         'schema': SCHEMA,
         'kind': 'current-check',
-        'tool': 'codegen-compare-tool',
+        'tool': 'codegen-studio',
         'version': __version__,
         'generated': datetime.datetime.now().isoformat(timespec='seconds'),
         'current': str(root),
@@ -199,7 +199,7 @@ def build(results, counts, old_root, new_root, exit_code,
     doc = {
         'schema': SCHEMA,
         'kind': 'compare',
-        'tool': 'codegen-compare-tool',
+        'tool': 'codegen-studio',
         'version': __version__,
         'generated': datetime.datetime.now().isoformat(timespec='seconds'),
         'baseline': str(old_root),
@@ -313,9 +313,9 @@ def build_sarif(results, current_check=None):
         '$schema': 'https://json.schemastore.org/sarif-2.1.0.json',
         'runs': [{
             'tool': {'driver': {
-                'name': 'codegen-compare-tool',
+                'name': 'codegen-studio',
                 'version': __version__,
-                'informationUri': 'https://github.com/longvo92/codegen-compare-tool',
+                'informationUri': 'https://github.com/longvo92/codegen-studio',
                 'rules': rules,
             }},
             'results': findings,

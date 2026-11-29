@@ -4,11 +4,11 @@
 
 **Check AUTOSAR generated code, fix ARXML with one button, and compare generations.**
 
-[![CI](https://github.com/longvo92/codegen-compare-tool/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/longvo92/codegen-compare-tool/actions/workflows/test.yml)
+[![CI](https://github.com/longvo92/codegen-studio/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/longvo92/codegen-studio/actions/workflows/test.yml)
 [![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22A699.svg)](LICENSE)
 
-[Download](https://github.com/longvo92/codegen-compare-tool/releases/latest) · [Quick start](#quick-start) · [User Guide](resources/help/user_guide.md) · [Command line](docs/cli.md) · [Changelog](CHANGELOG.md)
+[Download](https://github.com/longvo92/codegen-studio/releases/latest) · [Quick start](#quick-start) · [User Guide](resources/help/user_guide.md) · [Command line](docs/cli.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -30,7 +30,7 @@ changes, filtering only proven generator noise: anything unexplained stays a rea
 
 ## Quick start
 
-1. Download `compare-tool.exe` from [Releases](https://github.com/longvo92/codegen-compare-tool/releases/latest) and open it. No Python is needed.
+1. Download `compare-tool.exe` from [Releases](https://github.com/longvo92/codegen-studio/releases/latest) and open it. No Python is needed.
 2. **File → Open…** (or drop a folder or ZIP): Code Check runs at once. Press **Auto Fix** to repair codegen errors.
 3. Fill **Compare with** (a folder, ZIP or Git revision) to compare; **Export report…** saves the HTML report.
 
@@ -50,8 +50,8 @@ Download `compare_tool.pyz` for a standard-library-only CLI (Python 3.8+), or ru
 ## Run from source
 
 ```bash
-git clone https://github.com/longvo92/codegen-compare-tool.git
-cd codegen-compare-tool
+git clone https://github.com/longvo92/codegen-studio.git
+cd codegen-studio
 python -m pip install -e ".[viewer,arxml]"
 python -m compare_tool
 ```

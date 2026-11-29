@@ -131,7 +131,7 @@ def _yaml():
     try:
         import yaml
     except ImportError as exc:
-        raise ValueError('YAML config requires PyYAML; install codegen-compare-tool[config]') from exc
+        raise ValueError('YAML config requires PyYAML; install codegen-studio[config]') from exc
     return yaml
 
 

@@ -41,7 +41,7 @@ class TestJson(unittest.TestCase):
         text = serialize.dumps(_RESULTS, _COUNTS, 'old', 'new', 1)
         doc = json.loads(text)
         self.assertEqual(doc['schema'], serialize.SCHEMA)
-        self.assertEqual(doc['tool'], 'codegen-compare-tool')
+        self.assertEqual(doc['tool'], 'codegen-studio')
         self.assertEqual(doc['exit_code'], 1)
 
     def test_every_file_present_and_sorted(self):

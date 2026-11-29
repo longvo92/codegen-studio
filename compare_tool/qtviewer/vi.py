@@ -107,11 +107,11 @@ VI = {
     'About {}': 'Giới thiệu {}',
     'Version, author and license': 'Phiên bản, tác giả và giấy phép',
     'No release notes available.': 'Chưa có ghi chú phát hành.',
-    'The user guide is not shipped with this install.\n\nRead it on GitHub:\nhttps://github.com/longvo92/codegen-compare-tool/blob/main/resources/help/user_guide.md':
-        'Bản cài này không kèm hướng dẫn sử dụng.\n\nĐọc trên GitHub:\nhttps://github.com/longvo92/codegen-compare-tool/blob/main/resources/help/user_guide.md',
+    'The user guide is not shipped with this install.\n\nRead it on GitHub:\nhttps://github.com/longvo92/codegen-studio/blob/main/resources/help/user_guide.md':
+        'Bản cài này không kèm hướng dẫn sử dụng.\n\nĐọc trên GitHub:\nhttps://github.com/longvo92/codegen-studio/blob/main/resources/help/user_guide.md',
     'Could not read {}\n\n{}: {}': 'Không đọc được {}\n\n{}: {}',
-    'The release notes (CHANGELOG.md) are not shipped with this install.\n\nSee the releases page:\nhttps://github.com/longvo92/codegen-compare-tool/releases':
-        'Bản cài đặt này thiếu ghi chú phát hành (CHANGELOG.md).\n\nXem trang phát hành:\nhttps://github.com/longvo92/codegen-compare-tool/releases',
+    'The release notes (CHANGELOG.md) are not shipped with this install.\n\nSee the releases page:\nhttps://github.com/longvo92/codegen-studio/releases':
+        'Bản cài đặt này thiếu ghi chú phát hành (CHANGELOG.md).\n\nXem trang phát hành:\nhttps://github.com/longvo92/codegen-studio/releases',
     'Compare': 'So sánh',
     'Open…': 'Mở…',
     'Check a folder or ZIP — add Compare with to compare it with another folder, ZIP or Git revision. Dropping them onto the window works too.': 'Kiểm tra một thư mục hoặc ZIP. Điền Compare with để so sánh với thư mục, ZIP hay Git revision khác. Cũng có thể kéo thả vào cửa sổ.',
@@ -469,8 +469,8 @@ VI = {
         'CURRENT là bản sao tạm (ZIP hoặc Git revision); Auto Fix chỉ ghi vào thư mục.',
     '{} codegen error(s) cannot be fixed automatically; regenerate the code.':
         '{} lỗi codegen không sửa tự động được, cần gen lại code.',
-    'Auto Fix requires lxml. Install codegen-compare-tool[arxml].':
-        'Auto Fix cần lxml. Cài codegen-compare-tool[arxml].',
+    'Auto Fix requires lxml. Install codegen-studio[arxml].':
+        'Auto Fix cần lxml. Cài codegen-studio[arxml].',
     'CURRENT could not be read: {}': 'Không đọc được CURRENT: {}',
     '{} codegen error(s) are not resolved by the generated ARXML; regenerate the code.':
         '{} lỗi codegen không được ARXML đã generate giải quyết, cần gen lại code.',
@@ -493,7 +493,7 @@ VI = {
     'Resolve the runnable mapping using its full AUTOSAR path, then recheck.': 'Xác định mapping runnable bằng đường dẫn AUTOSAR đầy đủ rồi kiểm tra lại.',
     'Resolve the ambiguous Port/DataElement mapping and recheck.': 'Làm rõ mapping Port/DataElement rồi kiểm tra lại.',
     'Resolve the Code Check blockers before attempting an ARXML repair.': 'Xử lý các lỗi chặn của Code Check trước khi sửa ARXML.',
-    'ARXML repair requires lxml. Install codegen-compare-tool[arxml].': 'Sửa ARXML cần lxml. Cài codegen-compare-tool[arxml].',
+    'ARXML repair requires lxml. Install codegen-studio[arxml].': 'Sửa ARXML cần lxml. Cài codegen-studio[arxml].',
     'Master must be a folder in the checked CURRENT tree.': 'Master phải nằm trong cây CURRENT đã kiểm tra.',
     'The repair inputs changed. Run Code Check again.': 'Input của bản sửa đã đổi. Hãy chạy lại Code Check.',
     'ARXML preflight blocked: {}': 'Kiểm tra trước khi sửa ARXML bị chặn: {}',

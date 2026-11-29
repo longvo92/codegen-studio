@@ -42,7 +42,7 @@ gọi hàm bị cấm. Không expand macro và không kiểm tra tích hợp BSW
 **Cài đặt → Policy Code Check…** chứa policy: prefix và hàm bị cấm, Package NVM/DEM, severity của từng rule
 (`fail`, `warn`, `skip`, `off`), ánh xạ hàm và exception theo phạm vi. Trong **Phạm vi**, nhập glob loại trừ
 (mỗi dòng một mẫu) và regex bỏ qua Port. **Lưu** sẽ chạy lại check. **Nhập file policy…** nạp file policy YAML hoặc JSON vào
-trình sửa; xem [checker-policy.yaml](https://github.com/longvo92/codegen-compare-tool/blob/main/examples/checker-policy.yaml).
+trình sửa; xem [checker-policy.yaml](https://github.com/longvo92/codegen-studio/blob/main/examples/checker-policy.yaml).
 
 ## Auto Fix
 
@@ -124,4 +124,4 @@ compare-tool Baseline Current --report report.html
 
 Exit code `0` là sạch, `1` có thay đổi thật hoặc rule FAIL, `2` quét chưa hoàn tất hoặc có lỗi. Danh sách đầy đủ
 các tùy chọn, exit code, JSON/SARIF và file policy nằm trong
-[tài liệu dòng lệnh](https://github.com/longvo92/codegen-compare-tool/blob/main/docs/cli.md) (tiếng Anh), hoặc chạy `compare-tool --help`.
+[tài liệu dòng lệnh](https://github.com/longvo92/codegen-studio/blob/main/docs/cli.md) (tiếng Anh), hoặc chạy `compare-tool --help`.

@@ -959,7 +959,7 @@ def _run(ap, args, zip_temp):
             # a stdlib-only install (the .pyz, a locked-down box) has no Qt.
             # Say so plainly instead of dumping a traceback.
             ap.error('the side-by-side viewer needs PySide6 -- install it with '
-                     'pip install "codegen-compare-tool[viewer]", or name both '
+                     'pip install "codegen-studio[viewer]", or name both '
                      'folders to compare them in the terminal instead ({})'
                      .format(e))
     # Windows consoles often run a legacy codepage (cp1252/cp437) that cannot

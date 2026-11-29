@@ -42,7 +42,7 @@ packages, and forbidden function calls. It does not expand macros or check BSW i
 **Settings → Code Check policy…** holds the policy: forbidden prefixes and functions, NVM/DEM packages,
 the severity of each rule (`fail`, `warn`, `skip`, `off`), function mappings and scoped exceptions.
 Under **Scope**, enter excluded file globs (one per line) and an ignored-port regex. **Save** reruns
-the check. **Import policy file…** loads a YAML or JSON policy into the editor; see [checker-policy.yaml](https://github.com/longvo92/codegen-compare-tool/blob/main/examples/checker-policy.yaml).
+the check. **Import policy file…** loads a YAML or JSON policy into the editor; see [checker-policy.yaml](https://github.com/longvo92/codegen-studio/blob/main/examples/checker-policy.yaml).
 
 ## Auto Fix
 
@@ -125,4 +125,4 @@ compare-tool Baseline Current --report report.html
 
 Exit code `0` is clean, `1` real changes or failed rules, `2` an incomplete scan or an error. The full
 option list, exit codes, JSON/SARIF output and policy files are in the
-[command-line reference](https://github.com/longvo92/codegen-compare-tool/blob/main/docs/cli.md), or run `compare-tool --help`.
+[command-line reference](https://github.com/longvo92/codegen-studio/blob/main/docs/cli.md), or run `compare-tool --help`.
