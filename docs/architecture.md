@@ -10,7 +10,8 @@ Paths are relative to `compare_tool/`.
 
 | Module | Responsibility |
 |---|---|
-| `main.py` | Arguments, front-end selection, terminal output and exit codes |
+| `main.py` | Arguments, front-end selection (one function per mode: current-tree check, viewer, terminal compare) and exit codes |
+| `textreport.py` | Terminal text rendering of a scan: summary, per-model Overview, current-tree consistency block and `--no-report` diagnostics; no scanning, writing or exit codes |
 | `scanner.py` | File discovery/comparison, move pairing and semantic rollups |
 | `diff_engine.py`, `linediff.py` | Two-pass diff, patience matching, hunk classification and verdicts |
 | `c_rules.py`, `arxml_rules.py`, `a2l_rules.py` | Language noise rules and semantic extraction |

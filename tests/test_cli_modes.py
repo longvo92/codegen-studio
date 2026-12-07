@@ -14,7 +14,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from compare_tool.main import diagnostic_lines, main, viewer_requested
+from compare_tool.main import main, viewer_requested
+from compare_tool.textreport import diagnostic_lines
 
 
 def quiet(fn, *a):
@@ -266,7 +267,7 @@ class TestNoReport(unittest.TestCase):
         self.assertNotIn('BASELINE line', output)
 
     def test_autosar_and_a2l_summaries_use_the_scan(self):
-        from compare_tool.main import summary_lines
+        from compare_tool.textreport import summary_lines
         from compare_tool.scanner import scan, summarize
         fixture = Path(__file__).parent / 'fixtures' / 'demo'
         self.old, self.new = fixture / 'old', fixture / 'new'

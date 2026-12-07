@@ -7,7 +7,7 @@ import unittest
 
 from compare_tool.arxml_rules import SWC_CATEGORIES
 from compare_tool.diff_engine import compare_pair
-from compare_tool.main import summary_lines
+from compare_tool.textreport import summary_lines
 from compare_tool.qtviewer.summary_model import summary_sections
 from compare_tool.report import _char_diff, _swc_note
 from compare_tool.scanner import summarize
