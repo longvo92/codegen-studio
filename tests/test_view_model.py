@@ -418,3 +418,77 @@ class TestA2lKindLabel(unittest.TestCase):
 
     def test_kinds_are_the_a2l_object_kinds(self):
         self.assertEqual(tuple(A2L_KINDS), ('CHARACTERISTIC', 'MEASUREMENT'))
+
+
+class TestVerdictTable(unittest.TestCase):
+    """One priority, one aggregation and one spelling table for the HTML
+    report's tree and the viewer's tree. They kept a copy each once."""
+
+    def test_every_verdict_is_defined_on_every_surface(self):
+        from compare_tool.qtviewer.tree import STATUS
+        from compare_tool.report import _LABEL, _STATUS_TITLE, _TREE
+        from compare_tool.view_model import (VERDICT_MARK, VERDICT_PRIORITY,
+                                             VERDICT_TEXT)
+        verdicts = set(VERDICT_PRIORITY)
+        self.assertEqual(verdicts, {'identical', 'comment-only', 'ignorable-only',
+                                    'real-change', 'added', 'deleted', 'error'})
+        for table in (VERDICT_MARK, VERDICT_TEXT, STATUS, _TREE, _STATUS_TITLE):
+            self.assertEqual(set(table), verdicts)
+        # a file header is never opened for an identical file
+        self.assertEqual(set(_LABEL), verdicts - {'identical'})
+        for verdict in verdicts:
+            text = VERDICT_TEXT[verdict]
+            self.assertTrue(all(text), verdict)
+            self.assertEqual(STATUS[verdict][1], text.tree)
+            self.assertEqual(_STATUS_TITLE[verdict], text.tooltip)
+            if verdict in _LABEL:
+                self.assertEqual(_LABEL[verdict][0], text.report)
+
+    def test_the_spelling_each_surface_shows_is_unchanged(self):
+        from compare_tool.view_model import VERDICT_TEXT
+        self.assertEqual(
+            {v: tuple(t) for v, t in VERDICT_TEXT.items()},
+            {'real-change': ('Modified', 'Modified', 'Modified'),
+             'comment-only': ('Comment', 'Comment changes only', 'Comment'),
+             'ignorable-only': ('Unimportant', 'Unimportant (noise only)',
+                                'Unimportant'),
+             'added': ('Added', 'Added', 'Added'),
+             'deleted': ('Deleted', 'Deleted', 'Deleted'),
+             'identical': ('Identical', 'Identical', 'Identical'),
+             'error': ('Error', 'Error — NOT compared', 'NOT compared')})
+
+    def test_worst_verdict_ranks_and_ties(self):
+        from compare_tool.view_model import worst_verdict
+        self.assertEqual(worst_verdict([]), 'identical')
+        self.assertEqual(worst_verdict(['identical', 'comment-only']), 'comment-only')
+        self.assertEqual(worst_verdict(['comment-only', 'ignorable-only']), 'ignorable-only')
+        self.assertEqual(worst_verdict(['added', 'real-change', 'error']), 'error')
+        # an uncompared path outranks a real change, which outranks noise
+        self.assertEqual(worst_verdict(['real-change', 'ignorable-only']), 'real-change')
+        # no ties: the answer never depends on the order the children are met
+        self.assertEqual(worst_verdict(['deleted', 'added']), 'deleted')
+        self.assertEqual(worst_verdict(['added', 'deleted']), 'deleted')
+        from compare_tool.view_model import VERDICT_PRIORITY
+        self.assertEqual(len(set(VERDICT_PRIORITY.values())), len(VERDICT_PRIORITY))
+
+    def test_report_and_viewer_aggregate_a_mixed_folder_the_same_way(self):
+        import itertools
+        from compare_tool.qtviewer.tree import build_nodes
+        from compare_tool.report import _agg_status
+        from compare_tool.view_model import VERDICT_PRIORITY, worst_verdict
+        verdicts = sorted(VERDICT_PRIORITY)
+        for combo in itertools.product(verdicts, repeat=3):
+            # one file at the top, one in a folder, one in a nested folder
+            results = {'a.c': {'status': combo[0]},
+                       'sub/b.c': {'status': combo[1]},
+                       'sub/deep/c.c': {'status': combo[2]}}
+            tree = {'a.c': 'a.c', 'sub/': {'b.c': 'sub/b.c',
+                                           'deep/': {'c.c': 'sub/deep/c.c'}}}
+            expected = worst_verdict(combo)
+            self.assertEqual(_agg_status(tree['sub/'], results),
+                             worst_verdict(combo[1:]), combo)
+            self.assertEqual(_agg_status(tree, results), expected, combo)
+            nodes = {n.name: n for n in build_nodes(results)}
+            self.assertEqual(nodes['sub'].status, worst_verdict(combo[1:]), combo)
+            self.assertEqual(worst_verdict(n.status for n in nodes.values()),
+                             expected, combo)
