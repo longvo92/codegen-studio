@@ -71,6 +71,52 @@ VERDICT_MARK = {
     'error':          '!',
 }
 
+# How significant a verdict is when several are rolled up into one: a folder
+# shows the highest verdict among its descendants. An uncompared 'error' path
+# outranks everything, so a folder hiding one can never look clean. The ranks
+# are all distinct on purpose: added and deleted used to tie, the first one met
+# won, and the report (scan order) and the viewer (folders first) met them in a
+# different order, so one mixed folder could read Added in one and Deleted in
+# the other. Deleted now outranks Added in both. The report's folder tree and
+# the viewer's both used to keep their own copy of this table and of the loop
+# that reads it.
+VERDICT_PRIORITY = {'error': 7, 'real-change': 6, 'ignorable-only': 5,
+                    'comment-only': 4, 'deleted': 3, 'added': 2, 'identical': 1}
+
+
+def worst_verdict(statuses):
+    """The most significant verdict of `statuses`; 'identical' when empty."""
+    best = 'identical'
+    for status in statuses:
+        if VERDICT_PRIORITY[status] > VERDICT_PRIORITY[best]:
+            best = status
+    return best
+
+
+# How each surface SPELLS a verdict. One row per verdict, one field per place
+# the word appears, so a verdict cannot be named three ways in one tool by
+# accident. The spellings differ on purpose where the context differs: an
+# uncompared file is a plain 'Error' tag in the report but 'NOT compared' in
+# the viewer's Status column, which has no tooltip to explain it.
+#   report   the tag on a file's header in the HTML report; also the verdict
+#            word of the report's Overview counts and of the viewer's counts
+#            chip (which adds an 's' for 'Errors')
+#   tooltip  the hover text of a mark in the HTML report's folder tree
+#   tree     the Status column of the viewer's tree
+# Not covered: the SARIF rule names (a file format, see serialize.py) and the
+# diff pane's header, which spell their own words.
+VerdictText = namedtuple('VerdictText', 'report tooltip tree')
+VERDICT_TEXT = {
+    'real-change':    VerdictText('Modified', 'Modified', 'Modified'),
+    'comment-only':   VerdictText('Comment', 'Comment changes only', 'Comment'),
+    'ignorable-only': VerdictText('Unimportant', 'Unimportant (noise only)',
+                                  'Unimportant'),
+    'added':          VerdictText('Added', 'Added', 'Added'),
+    'deleted':        VerdictText('Deleted', 'Deleted', 'Deleted'),
+    'identical':      VerdictText('Identical', 'Identical', 'Identical'),
+    'error':          VerdictText('Error', 'Error — NOT compared', 'NOT compared'),
+}
+
 # How the SWC sub-categories are SPELLED, in the two forms the surfaces need:
 # `title` heads a section, `noun` sits inline in a chip or a one-line note.
 # Both are capitalised: these are labels, and a lower-case one beside 'SWC',

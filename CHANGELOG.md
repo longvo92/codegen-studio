@@ -9,6 +9,8 @@ All notable changes to this project are documented here. Versions follow
 
 - **Renamed to CodeGen Studio everywhere.** The repository moved to `github.com/longvo92/codegen-studio` (old links redirect), the Python distribution is `codegen-studio` (for example `pip install "codegen-studio[viewer]"`), and JSON and SARIF reports name the tool `codegen-studio`. Scripts that match the old `codegen-compare-tool` value in a report's `tool` field must be updated. The `compare-tool` command, `compare-tool.exe` and the `compare_tool` package are unchanged.
 
+- A folder that holds both added and deleted files now reads Deleted in both the HTML report and the viewer's tree; before, the two could disagree. Verdict ranking and wording now live in one table shared by both.
+
 ## [6.0.0] — 2026-11-28
 
 ### Changed

@@ -17,9 +17,9 @@ from .diff_engine import ruleset_for
 from .report_assets import _CSS, _THEME_BUTTON, _THEME_JS
 from .scanner import (looks_binary, read_text, summarize, summarize_a2l,
                       summarize_ifaces, summarize_rte, summarize_swcs)
-from .view_model import (A2L_KINDS, SWC_DISPLAY, VERDICT_MARK,
+from .view_model import (A2L_KINDS, SWC_DISPLAY, VERDICT_MARK, VERDICT_TEXT,
                          a2l_kind_label, char_span, hunk_label,
-                         iface_kind, mode_of, rule_tally, swc_item)
+                         iface_kind, mode_of, rule_tally, swc_item, worst_verdict)
 
 CONTEXT = 3
 MAX_CONTENT = 400  # max lines shown for added/deleted file content
@@ -482,23 +482,18 @@ _TREE = {status: (VERDICT_MARK[status],) + cls for status, cls in {
 }.items()}
 # status -> (display label, tag css class); the wording a reviewer already
 # expects from a folder compare -- Modified/Added/Deleted for the file's fate,
-# Unimportant/Identical for the ones that need no reading
-_LABEL = {
-    'real-change':    ('Modified',    'tag-real'),
-    'comment-only':   ('Comment',     'tag-cmt'),
-    'ignorable-only': ('Unimportant', 'tag-ign'),
-    'added':          ('Added',       'tag-add'),
-    'deleted':        ('Deleted',     'tag-del'),
-    'error':          ('Error',       'tag-err'),
-}
-_PRIO = {'error': 6, 'real-change': 5, 'ignorable-only': 4, 'comment-only': 3,
-         'added': 2, 'deleted': 2, 'identical': 1}
+# Unimportant/Identical for the ones that need no reading. The words come from
+# view_model.VERDICT_TEXT; only the css class is the report's own.
+_LABEL = {status: (VERDICT_TEXT[status].report, cls) for status, cls in {
+    'real-change':    'tag-real',
+    'comment-only':   'tag-cmt',
+    'ignorable-only': 'tag-ign',
+    'added':          'tag-add',
+    'deleted':        'tag-del',
+    'error':          'tag-err',
+}.items()}
 # tree-marker tooltips (folder tree has no legend line; hover explains)
-_STATUS_TITLE = {'real-change': 'Modified',
-                 'comment-only': 'Comment changes only',
-                 'ignorable-only': 'Unimportant (noise only)',
-                 'added': 'Added', 'deleted': 'Deleted', 'identical': 'Identical',
-                 'error': 'Error — NOT compared'}
+_STATUS_TITLE = {status: text.tooltip for status, text in VERDICT_TEXT.items()}
 
 # --- grouping by model / SWC (Embedded Coder AUTOSAR naming convention) ---
 
@@ -593,14 +588,13 @@ def _group_counts(rels, results):
 def _file_count_parts(counts):
     """Visible Overview file counts as ``(status, count, label)`` rows."""
     parts = []
-    for key, label in (('error', 'Error'), ('real-change', 'Modified'),
-                       ('added', 'Added'), ('deleted', 'Deleted')):
+    for key in ('error', 'real-change', 'added', 'deleted'):
         if counts[key]:
-            parts.append((key, counts[key], label))
+            parts.append((key, counts[key], VERDICT_TEXT[key].report))
     if not parts:
         noise = counts['ignorable-only'] + counts['comment-only']
         parts.append(('identical', None,
-                      'No functional change' if noise else 'Identical'))
+                      'No functional change' if noise else VERDICT_TEXT['identical'].report))
     return tuple(parts)
 
 
@@ -750,12 +744,9 @@ def _consistency_html(advisories):
 
 def _agg_status(node, results):
     """Folder status = most significant child status."""
-    best = 'identical'
-    for val in node.values():
-        st = _agg_status(val, results) if isinstance(val, dict) else results[val]['status']
-        if _PRIO[st] > _PRIO[best]:
-            best = st
-    return best
+    return worst_verdict(
+        _agg_status(val, results) if isinstance(val, dict) else results[val]['status']
+        for val in node.values())
 
 
 def _tree_html(results, anchors):

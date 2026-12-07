@@ -4,7 +4,8 @@ here so the suite runs on a headless box without PySide6 installed."""
 import unittest
 
 from compare_tool import theme
-from compare_tool.qtviewer.tree import (PRIO, STATUS,
+from compare_tool.view_model import VERDICT_PRIORITY
+from compare_tool.qtviewer.tree import (STATUS,
                                         build_nodes, filter_nodes,
                                         move_tooltip, status_label)
 
@@ -53,7 +54,7 @@ class TestBuildNodes(unittest.TestCase):
         self.assertEqual(nodes[0].children[0].name, 'ctrl.c')
 
     def test_every_status_has_metadata(self):
-        for st in PRIO:
+        for st in VERDICT_PRIORITY:
             self.assertIn(st, STATUS)
             marker, label, role = STATUS[st]
             self.assertTrue(marker and label and role)
@@ -69,7 +70,7 @@ class TestBuildNodes(unittest.TestCase):
         # and this is what stops a copy creeping back in.
         from compare_tool.report import _TREE
         from compare_tool.view_model import VERDICT_MARK
-        for st in PRIO:
+        for st in VERDICT_PRIORITY:
             self.assertEqual(STATUS[st][0], VERDICT_MARK[st], st)
             self.assertEqual(_TREE[st][0], VERDICT_MARK[st], st)
 

@@ -8,34 +8,31 @@ to walk the returned Node list and paint it.
 from collections import namedtuple
 
 from .. import filepair, theme
-from ..view_model import VERDICT_MARK
+from ..view_model import VERDICT_MARK, VERDICT_TEXT, worst_verdict
 
-# status -> (tree marker, display label, theme role). The mark comes from
-# view_model.VERDICT_MARK, which the report's tree reads too; the colours are
+# status -> (tree marker, display label, theme role). The mark and the label
+# come from view_model (VERDICT_MARK, VERDICT_TEXT), which the report's tree
+# reads too; the colours are
 # the SAME theme roles the report's CSS uses. Neither surface owns a copy, so
 # they cannot disagree about what a verdict looks like -- in either theme.
 #
 # The two noise verdicts are grey on purpose: grey is what "this does not
 # count" looks like, and it keeps red/green meaning removed/added only.
-STATUS = {status: (VERDICT_MARK[status],) + rest for status, rest in {
-    'real-change':    ('Modified',     'st-real'),
-    'comment-only':   ('Comment',      'st-cmt'),
-    'ignorable-only': ('Unimportant',  'st-ign'),
-    'added':          ('Added',        'st-add'),
-    'deleted':        ('Deleted',      'st-del'),
-    'identical':      ('Identical',    'st-id'),
-    'error':          ('NOT compared', 'st-err'),
+STATUS = {status: (VERDICT_MARK[status], VERDICT_TEXT[status].tree, role)
+          for status, role in {
+    'real-change':    'st-real',
+    'comment-only':   'st-cmt',
+    'ignorable-only': 'st-ign',
+    'added':          'st-add',
+    'deleted':        'st-del',
+    'identical':      'st-id',
+    'error':          'st-err',
 }.items()}
 
 
 def status_color(status):
     """The current theme's colour for a verdict."""
     return theme.c(STATUS[status][2])
-
-# folder verdict = most significant child verdict; an uncompared 'error' path
-# outranks everything so a folder hiding one can never look clean
-PRIO = {'error': 6, 'real-change': 5, 'ignorable-only': 4, 'comment-only': 3,
-        'added': 2, 'deleted': 2, 'identical': 1}
 
 # a directory node's .rel is None; a file node carries its relative path.
 # `move` is '' unless the file was paired across a rename or move -- see
@@ -64,11 +61,7 @@ def move_tooltip(node):
 
 
 def _agg_status(nodes):
-    best = 'identical'
-    for n in nodes:
-        if PRIO[n.status] > PRIO[best]:
-            best = n.status
-    return best
+    return worst_verdict(n.status for n in nodes)
 
 
 def build_nodes(results):
