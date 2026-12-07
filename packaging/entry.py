@@ -10,6 +10,7 @@ the *window* at runtime when the viewer is what was asked for; a crash un-hides
 it again so a failure is never swallowed.
 """
 
+import multiprocessing
 import sys
 
 from compare_tool.main import main, viewer_requested
@@ -46,4 +47,7 @@ def run(argv=None):
 
 
 if __name__ == '__main__':
+    # the scan runs worker processes; in the frozen exe each one re-enters this
+    # file, and freeze_support() is what turns that into a worker, not a new CLI
+    multiprocessing.freeze_support()
     sys.exit(run())

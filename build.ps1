@@ -30,10 +30,12 @@ New-Item -ItemType Directory -Force dist | Out-Null
 # --- zipapp (.pyz) ---
 if ($Pyz -or $PyzOnly) {
     $entry = @'
+import multiprocessing
 import sys
 
 from compare_tool.main import main
 
+multiprocessing.freeze_support()
 sys.exit(main())
 '@
     $stage = 'build\zipapp'

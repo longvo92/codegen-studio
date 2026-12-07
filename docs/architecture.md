@@ -12,7 +12,7 @@ Paths are relative to `compare_tool/`.
 |---|---|
 | `main.py` | Arguments, front-end selection (one function per mode: current-tree check, viewer, terminal compare) and exit codes |
 | `textreport.py` | Terminal text rendering of a scan: summary, per-model Overview, current-tree consistency block and `--no-report` diagnostics; no scanning, writing or exit codes |
-| `scanner.py` | File discovery/comparison, move pairing and semantic rollups |
+| `scanner.py` | File discovery/comparison (pairs are compared in worker processes from 50 pairs up, results and order unchanged), move pairing and semantic rollups |
 | `diff_engine.py`, `linediff.py` | Two-pass diff, patience matching, hunk classification and verdicts |
 | `c_rules.py`, `arxml_rules.py`, `a2l_rules.py` | Language noise rules and semantic extraction |
 | `c_syntax.py` | Position-preserving C comment masking, function discovery and shared direct-call inventory |

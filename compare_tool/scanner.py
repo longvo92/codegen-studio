@@ -3,7 +3,9 @@
 import fnmatch
 import hashlib
 import os
+import signal
 import xml.etree.ElementTree as ET
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from . import a2l_rules, arxml_rules, c_rules, filepair
@@ -181,6 +183,133 @@ def _semantic_info(rel, old_text, new_text):
     return out
 
 
+# Comparing a changed file is CPU-bound (comment stripping and the semantic
+# rollups), so a big generation compare is spread over worker processes. Small
+# compares stay in-process: starting workers costs more than they would save.
+PARALLEL_MIN_PAIRS = 50
+MAX_WORKERS = 8
+# A pair whose two files together are larger than this is always compared in
+# this process, never in the pool: up to MAX_WORKERS big ARXML or A2L files
+# held in memory at once is what could turn a scan that passes sequentially
+# into a MemoryError.
+_POOL_MAX_PAIR_BYTES = 32 * 1024 * 1024
+# What a worker sends back instead of a result when it ran out of memory; the
+# calling process then redoes that pair itself.
+_RETRY_IN_PROCESS = '__retry_in_process__'
+# Environment switch for the worker count, read when scan(workers=None): `1`
+# keeps the scan in one process, another positive whole number caps the
+# workers. Anything else is an error, never silently ignored.
+SCAN_WORKERS_ENV = 'COMPARE_TOOL_SCAN_WORKERS'
+
+
+def configured_workers():
+    """The worker count scan() uses when not told: min(CPUs, MAX_WORKERS),
+    capped by COMPARE_TOOL_SCAN_WORKERS. Raises ValueError for a bad value."""
+    default = min(os.cpu_count() or 1, MAX_WORKERS)
+    raw = os.environ.get(SCAN_WORKERS_ENV, '').strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ValueError('{} must be a positive whole number (1 = no worker '
+                         'processes), got {!r}'.format(SCAN_WORKERS_ENV, raw))
+    return min(value, default)
+
+
+def _worker_init():
+    """Workers ignore Ctrl+C: the calling process gets it, and stops them."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def _compare_task(old_root, new_root, rel, user_rules):
+    """One file pair, run in a worker process. Fail-safe exactly like the
+    in-process loop: an exception becomes the same loud 'error' entry, except
+    running out of memory, which is handed back to be redone in the caller."""
+    try:
+        return compare_file(old_root, new_root, rel, user_rules)
+    except MemoryError:
+        return _RETRY_IN_PROCESS
+    except Exception as e:
+        return _error_result('compare failed: {}: {}'.format(type(e).__name__, e))
+
+
+def _pair_bytes(old_root, new_root, rel):
+    """Combined size of the two files; unknown (None) when one cannot be read,
+    which is then left to the in-process comparison to report."""
+    try:
+        return (os.path.getsize(os.path.join(old_root, rel)) +
+                os.path.getsize(os.path.join(new_root, rel)))
+    except OSError:
+        return None
+
+
+class _PairCompare:
+    """Compares the files present on both sides, in worker processes when
+    there are enough of them. ``result(rel)`` hands back one pair's result.
+
+    The caller consumes pairs in sorted path order, so progress is reported
+    from the calling process and the result dict is built in the same order as
+    an in-process scan. A pair is compared here instead of in a worker when it
+    is large (_POOL_MAX_PAIR_BYTES), when its worker ran out of memory, or when
+    the pool itself fails (cannot start, a worker dies, the arguments cannot be
+    sent): the answer is the same, never a missing or empty one.
+
+    ``fallbacks`` counts the pooled pairs that had to be redone here, so a pool
+    that quietly never works is visible (it is 0 on the normal path).
+    """
+
+    def __init__(self, old_root, new_root, pairs, user_rules, workers):
+        self._args = (old_root, new_root)
+        self._rules = user_rules
+        self._pool = None
+        self._futures = {}
+        self.fallbacks = 0
+        if workers is None:
+            workers = configured_workers()
+        if workers > 1 and len(pairs) >= PARALLEL_MIN_PAIRS:
+            try:
+                self._pool = ProcessPoolExecutor(max_workers=workers,
+                                                 initializer=_worker_init)
+                for rel in pairs:
+                    size = _pair_bytes(old_root, new_root, rel)
+                    if size is None or size > _POOL_MAX_PAIR_BYTES:
+                        continue
+                    self._futures[rel] = self._pool.submit(
+                        _compare_task, old_root, new_root, rel, user_rules)
+            except BaseException as exc:
+                self.close()
+                if not isinstance(exc, Exception):
+                    raise  # Ctrl+C while submitting: stop, with no pool left
+
+    def result(self, rel):
+        future = self._futures.pop(rel, None)
+        if future is not None:
+            try:
+                outcome = future.result()
+            except Exception:
+                # pool-level failure only: _compare_task catches every
+                # per-file exception itself
+                self.close()
+            else:
+                if outcome != _RETRY_IN_PROCESS:
+                    return outcome
+            self.fallbacks += 1
+        # in-process: a failure here reaches the caller's per-file handler
+        return compare_file(self._args[0], self._args[1], rel, self._rules)
+
+    def close(self):
+        """Drop what has not started and wait for what has."""
+        pool, self._pool = self._pool, None
+        futures, self._futures = self._futures, {}
+        if pool is not None:
+            for future in futures.values():
+                future.cancel()
+            pool.shutdown(wait=True)
+
+
 def _single_info(root, rel, is_added, cache=None):
     content = _content(Path(root) / rel, cache)
     if content.binary:
@@ -296,7 +425,7 @@ def _link_moves(results, old_root, new_root, user_rules=(), cache=None):
 
 
 def scan(old_root, new_root, progress=None, exclude=(), include=(), fold=(),
-         user_rules=()):
+         user_rules=(), workers=None):
     """Compare two trees. Returns {rel_path: result} sorted by path.
     result: {status, hunks, renames, notes, binary[, ifaces]}.
     status 'error' = the path could not be listed or compared (see notes).
@@ -306,7 +435,11 @@ def scan(old_root, new_root, progress=None, exclude=(), include=(), fold=(),
     fold: noise statuses that should not be reported separately -- those files
     come back as 'identical' (see fold_status).
     user_rules: extra noise patterns from a --rules file, applied on top of the
-    built-in ones (see compare_tool.userrules)."""
+    built-in ones (see compare_tool.userrules).
+    workers: processes that compare file pairs; None picks min(CPUs, 8), capped
+    by COMPARE_TOOL_SCAN_WORKERS (see configured_workers; a bad value raises
+    ValueError); 1 (or fewer than PARALLEL_MIN_PAIRS pairs) compares in this
+    process. The results are the same either way, in the same sorted order."""
     cache = {}
     fold = tuple(fold)
     old_errors, new_errors = [], []
@@ -332,36 +465,41 @@ def scan(old_root, new_root, progress=None, exclude=(), include=(), fold=(),
     all_paths = sorted(p for p in old_files | new_files
                        if (not include or _matches(p, include))
                        and not _matches(p, exclude))
-    for idx, rel in enumerate(all_paths):
-        try:
-            if rel in old_files and rel in new_files:
-                results[rel] = compare_file(old_root, new_root, rel, user_rules)
-            elif rel in new_files:
-                if under_failed(rel, old_errors):
-                    results[rel] = _error_result(
-                        'not compared: OLD folder listing failed -- cannot '
-                        'tell whether this file was added or changed')
+    pairs = [rel for rel in all_paths if rel in old_files and rel in new_files]
+    compare = _PairCompare(old_root, new_root, pairs, user_rules, workers)
+    try:
+        for idx, rel in enumerate(all_paths):
+            try:
+                if rel in old_files and rel in new_files:
+                    results[rel] = compare.result(rel)
+                elif rel in new_files:
+                    if under_failed(rel, old_errors):
+                        results[rel] = _error_result(
+                            'not compared: OLD folder listing failed -- cannot '
+                            'tell whether this file was added or changed')
+                    else:
+                        r = {'status': 'added', 'hunks': [], 'renames': {}, 'notes': [], 'binary': False}
+                        r.update(_single_info(new_root, rel, is_added=True, cache=cache))
+                        results[rel] = r
                 else:
-                    r = {'status': 'added', 'hunks': [], 'renames': {}, 'notes': [], 'binary': False}
-                    r.update(_single_info(new_root, rel, is_added=True, cache=cache))
-                    results[rel] = r
-            else:
-                if under_failed(rel, new_errors):
-                    results[rel] = _error_result(
-                        'not compared: NEW folder listing failed -- cannot '
-                        'tell whether this file was deleted or is unreadable')
-                else:
-                    r = {'status': 'deleted', 'hunks': [], 'renames': {}, 'notes': [], 'binary': False}
-                    r.update(_single_info(old_root, rel, is_added=False, cache=cache))
-                    results[rel] = r
-        except Exception as e:  # fail-safe: one bad file must not kill the
-            # run NOR disappear -- it becomes a loud 'error' entry instead
-            results[rel] = _error_result(
-                'compare failed: {}: {}'.format(type(e).__name__, e))
-        if fold:
-            fold_status(results[rel], fold)
-        if progress:
-            progress(idx + 1, len(all_paths), rel)
+                    if under_failed(rel, new_errors):
+                        results[rel] = _error_result(
+                            'not compared: NEW folder listing failed -- cannot '
+                            'tell whether this file was deleted or is unreadable')
+                    else:
+                        r = {'status': 'deleted', 'hunks': [], 'renames': {}, 'notes': [], 'binary': False}
+                        r.update(_single_info(old_root, rel, is_added=False, cache=cache))
+                        results[rel] = r
+            except Exception as e:  # fail-safe: one bad file must not kill the
+                # run NOR disappear -- it becomes a loud 'error' entry instead
+                results[rel] = _error_result(
+                    'compare failed: {}: {}'.format(type(e).__name__, e))
+            if fold:
+                fold_status(results[rel], fold)
+            if progress:
+                progress(idx + 1, len(all_paths), rel)
+    finally:
+        compare.close()
     # after every verdict is settled: folding cannot reach 'added'/'deleted',
     # so the candidate set is the same either way, and pairing must never be
     # what decides a verdict

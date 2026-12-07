@@ -107,6 +107,10 @@ Gate on CURRENT consistency only, without a baseline (file differences cannot fa
 python -m compare_tool --check-current current
 ```
 
+### Environment
+
+- `COMPARE_TOOL_SCAN_WORKERS` sets how many worker processes a scan may use (CLI and viewer alike). Large compares (50 or more file pairs) are spread over up to 8 processes; pairs whose two files together exceed 32 MiB are always compared in the main process. `1` keeps the whole scan in one process, for example on a memory-constrained build agent; a larger number is an upper limit. Results, their order and exit codes are the same either way. Any other value is an error: the CLI exits 2 and the viewer shows the message.
+
 ## Portable settings
 
 The viewer saves reusable settings to YAML in the user config directory (`%APPDATA%\CodeGenStudio\settings.yaml` on Windows; the XDG config directory on Linux; `~/Library/Application Support/CodeGenStudio/settings.yaml` on macOS). Open **Settings** to import/export a complete config, including Code Check policy and custom noise rules (**Compare** tab). Settings files are schema 2; a schema 1 file (`compare.custom_rules`) is upgraded when read and written as schema 2 on the next save, and 5.x releases cannot read schema 2. The `report.*`, `compare.arxml_only` and `compare.check_consistency` keys have no fields in the dialog: edit the YAML file or use the command-line options; Save, Export and Import keep their values. Code Check's scope (excluded globs, ignored-port regex) is in **Settings → Code Check → Scope**. Import edits a draft; **Save** applies it and **Cancel** discards it. Source paths and results are not included. Window size and **Recent sources** are kept apart in `window-state.json` beside `settings.yaml`, so an exported config never carries local paths; deleting that file only resets the window. Start from [this example](../examples/app-settings.yaml) if editing by hand.

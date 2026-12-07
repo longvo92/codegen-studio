@@ -7,6 +7,8 @@ All notable changes to this project are documented here. Versions follow
 
 ### Changed
 
+- Large generation compares are faster: file pairs are compared in up to 8 worker processes (a 2,000-file, ~1,500-line-per-file pair with 5% changed went from 31 s to 6 s on a 20-core machine). Results, their order and exit codes are unchanged, compares of fewer than 50 file pairs and pairs larger than 32 MiB stay in one process, and `COMPARE_TOOL_SCAN_WORKERS=1` turns the worker processes off (see `docs/cli.md`).
+
 - **Renamed to CodeGen Studio everywhere.** The repository moved to `github.com/longvo92/codegen-studio` (old links redirect), the Python distribution is `codegen-studio` (for example `pip install "codegen-studio[viewer]"`), and JSON and SARIF reports name the tool `codegen-studio`. Scripts that match the old `codegen-compare-tool` value in a report's `tool` field must be updated. The `compare-tool` command, `compare-tool.exe` and the `compare_tool` package are unchanged.
 
 - A folder that holds both added and deleted files now reads Deleted in both the HTML report and the viewer's tree; before, the two could disagree. Verdict ranking and wording now live in one table shared by both.
