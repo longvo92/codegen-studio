@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -43,6 +44,17 @@ class VendoredEditTests(unittest.TestCase):
             for tool in ("Edit", "Write", "MultiEdit"):
                 self.assertEqual(decision(edit(path, tool)), "ask", (name, tool))
 
+    def test_other_checkouts_and_worktrees_ask_too(self):
+        # delivery from a temporary worktree is common; the rule is about the
+        # path, not about which checkout hosts the hook
+        for base in (Path(os.environ.get("TEMP", "/tmp")) / "wt",
+                     ROOT / ".claude" / "worktrees" / "x",
+                     Path("C:/Users/someone/CODEGEN-STUDIO")):
+            path = base / "compare_tool" / "arxml_handler" / "patch_engine.py"
+            self.assertEqual(decision(edit(path)), "ask", str(path))
+            self.assertIsNone(edit(base / "compare_tool" / "arxml_handler" / "__init__.py"))
+            self.assertIsNone(edit(base / "tests" / "arxml_handler" / "test_repair.py"))
+
     def test_package_init_is_free(self):
         self.assertIsNone(edit(ROOT / "compare_tool" / "arxml_handler" / "__init__.py"))
 
@@ -62,13 +74,21 @@ class StagingTests(unittest.TestCase):
         for cmd in ("git add -A", "git add --all", "git add .", "git add -u", "git add *",
                     "git add docs", "git add docs/", "git add -Av", "git -C x add .",
                     "cd x && git add -A", "git status; git add .", "git add -- .",
-                    "GIT_X=1 git add --update"):
+                    "GIT_X=1 git add --update",
+                    # one command per line, CRLF, backslash continuation
+                    "git status\ngit add .", "cd x\ngit add -A", "git status\r\ngit add -u",
+                    "git status && \\\ngit add .",
+                    # a heredoc body ends before the next command starts
+                    "git commit -F - <<'EOF'\nmsg\nEOF\ngit add -A"):
             for tool in ("Bash", "PowerShell"):
                 self.assertEqual(decision(shell(cmd, tool)), "deny", cmd)
 
     def test_broad_commit_denied(self):
         for cmd in ("git commit -a -m x", "git commit -am x", "git commit --all -m x",
-                    "git add f.py && git commit -a"):
+                    "git add f.py && git commit -a",
+                    # a broad pathspec commits every tracked change under it, like -a
+                    "git commit -m x .", "git commit -m x -- docs", "git commit -m x docs/",
+                    "git commit -qam x", "git commit -m x *"):
             self.assertEqual(decision(shell(cmd)), "deny", cmd)
 
     def test_named_files_pass(self):
@@ -77,8 +97,22 @@ class StagingTests(unittest.TestCase):
                     "git add -p compare_tool/report.py", "git add ./compare_tool/report.py",
                     "git commit -m 'fix: x'", "git commit -F msg.txt", "git commit --amend",
                     "git commit -m \"git add . is blocked\"",
+                    "git commit -m x -- compare_tool/report.py", "git commit -m x docs/cli.md",
+                    "git commit -m x --all-in-name.txt", "git commit --message=--all",
+                    "git commit -m -a", "git commit -F msg.txt --amend",
                     "git status", "git diff --stat docs", "git log -a",
                     "echo git add . > note.txt", "python -m unittest discover -s tests"):
+            self.assertIsNone(shell(cmd), cmd)
+
+    def test_commit_message_text_is_not_a_command(self):
+        # the global rules send multi-line messages through `git commit -F` with a
+        # heredoc, so a message about this very rule has to pass
+        for cmd in ("git commit -F - <<'EOF'\nfeat: deny git add -A/--all\nEOF",
+                    "git commit -F - <<'EOF'\nfix: handle --all flag\n\ngit add .\nEOF",
+                    "git commit -F - <<-EOF\n\tgit add -A\n\tEOF",
+                    "git commit -m 'line one\ngit add .\nline three'",
+                    "git commit -m @'\ngit add .\n'@\n",
+                    "git commit -m @'\nfeat: x\n'@ --amend"):
             self.assertIsNone(shell(cmd), cmd)
 
     def test_unparsable_or_unrelated_fails_open(self):
