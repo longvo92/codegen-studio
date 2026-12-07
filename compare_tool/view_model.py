@@ -98,9 +98,13 @@ def worst_verdict(statuses):
 # accident. The spellings differ on purpose where the context differs: an
 # uncompared file is a plain 'Error' tag in the report but 'NOT compared' in
 # the viewer's Status column, which has no tooltip to explain it.
-#   report   the tag on a file's header in the HTML report
+#   report   the tag on a file's header in the HTML report; also the verdict
+#            word of the report's Overview counts and of the viewer's counts
+#            chip (which adds an 's' for 'Errors')
 #   tooltip  the hover text of a mark in the HTML report's folder tree
 #   tree     the Status column of the viewer's tree
+# Not covered: the SARIF rule names (a file format, see serialize.py) and the
+# diff pane's header, which spell their own words.
 VerdictText = namedtuple('VerdictText', 'report tooltip tree')
 VERDICT_TEXT = {
     'real-change':    VerdictText('Modified', 'Modified', 'Modified'),

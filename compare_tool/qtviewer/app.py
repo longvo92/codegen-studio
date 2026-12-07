@@ -33,7 +33,7 @@ from ..messages import Message
 from ..main import default_report_name
 from ..report import write_report
 from ..scanner import summarize
-from ..view_model import has_visible_change, rule_tally
+from ..view_model import VERDICT_TEXT, has_visible_change, rule_tally
 from .codecheck import CodeCheckPage
 from .dialogs import show_about, show_release_notes, show_user_guide
 from .diffpane import DiffPane
@@ -1305,12 +1305,13 @@ class MainWindow(AppShell):
         if not self.results:
             return
         counts = summarize(self.results) if counts is None else counts
-        parts = ['{} {}'.format(counts[key], self._text(label))
-                 for key, label in (
-                     ('real-change', 'Modified'), ('comment-only', 'Comment'),
-                     ('ignorable-only', 'Unimportant'), ('added', 'Added'),
-                     ('deleted', 'Deleted'), ('identical', 'Identical'),
-                     ('error', 'Error' if counts['error'] == 1 else 'Errors'))]
+        parts = []
+        for key in ('real-change', 'comment-only', 'ignorable-only', 'added',
+                    'deleted', 'identical', 'error'):
+            label = VERDICT_TEXT[key].report
+            if key == 'error' and counts[key] != 1:
+                label += 's'
+            parts.append('{} {}'.format(counts[key], self._text(label)))
         notes = sum(len(r.get('rule_skips', ())) for r in self.results.values())
         if notes:
             parts.append(self._text('{} custom rule note(s)', notes))

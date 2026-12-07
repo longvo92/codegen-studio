@@ -588,14 +588,13 @@ def _group_counts(rels, results):
 def _file_count_parts(counts):
     """Visible Overview file counts as ``(status, count, label)`` rows."""
     parts = []
-    for key, label in (('error', 'Error'), ('real-change', 'Modified'),
-                       ('added', 'Added'), ('deleted', 'Deleted')):
+    for key in ('error', 'real-change', 'added', 'deleted'):
         if counts[key]:
-            parts.append((key, counts[key], label))
+            parts.append((key, counts[key], VERDICT_TEXT[key].report))
     if not parts:
         noise = counts['ignorable-only'] + counts['comment-only']
         parts.append(('identical', None,
-                      'No functional change' if noise else 'Identical'))
+                      'No functional change' if noise else VERDICT_TEXT['identical'].report))
     return tuple(parts)
 
 
