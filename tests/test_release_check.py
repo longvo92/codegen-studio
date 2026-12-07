@@ -76,6 +76,18 @@ class TestProblems(unittest.TestCase):
         found = release_check.problems('1.4.0')
         self.assertTrue(any('[Unreleased]' in p for p in found), found)
 
+    def test_a_bare_unreleased_heading_is_recognised_too(self):
+        # the repository's own CHANGELOG writes `## Unreleased` without brackets
+        (self.dir / 'CHANGELOG.md').write_text(
+            '# Changelog\n\n## Unreleased\n\n- Forgotten entry.\n\n'
+            '## [1.4.0] — 2026-08-02\n\n- Shipped.\n', encoding='utf-8')
+        found = release_check.problems('1.4.0')
+        self.assertTrue(any('[Unreleased]' in p for p in found), found)
+        (self.dir / 'CHANGELOG.md').write_text(
+            '# Changelog\n\n## Unreleased\n\n## [1.4.0] — 2026-08-02\n\n- Shipped.\n',
+            encoding='utf-8')
+        self.assertEqual(release_check.problems('1.4.0'), [])
+
     def test_a_malformed_version_is_refused(self):
         for bad in ('v1.4.0', '1.4', 'latest', '1.4.0-rc1'):
             self.assertTrue(any('not X.Y.Z' in p
