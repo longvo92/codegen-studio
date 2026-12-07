@@ -23,11 +23,12 @@ def _outward_imports(path):
                     continue
                 found.append((node.lineno, 'from {}{} import {}'.format(
                     '.' * node.level, node.module or '', ', '.join(sorted(names)))))
-            elif node.level == 0 and (node.module or '').split('.')[0] == 'compare_tool':
+            elif node.level == 0 and (node.module or '').split('.')[0] in (
+                    'compare_tool', 'importlib'):
                 found.append((node.lineno, 'from {} import ...'.format(node.module)))
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name.split('.')[0] == 'compare_tool':
+                if alias.name.split('.')[0] in ('compare_tool', 'importlib'):
                     found.append((node.lineno, 'import ' + alias.name))
         elif isinstance(node, ast.Call):
             func = node.func
@@ -64,7 +65,9 @@ class VendoredBoundaryTests(unittest.TestCase):
             'from .. import APP_NAME, report': 1,
             'from .paths import is_within': 0,
             'import os': 0,
-            'import importlib; importlib.import_module("x")': 1,
+            'import importlib': 1,
+            'from importlib import import_module': 1,
+            'import importlib; importlib.import_module("x")': 2,
             'mod = __import__("x")': 1,
             'name = "compare_tool.report"': 1,
             'name = "compare_tool"': 1,

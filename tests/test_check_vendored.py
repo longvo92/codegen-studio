@@ -191,6 +191,64 @@ class AllowedAdaptationTests(CheckVendoredCase):
             self.assertEqual(self.drift(), {})
 
 
+class DroppedImportTests(CheckVendoredCase):
+    REEXPORT_UP = ('from __future__ import annotations\n\n'
+                   'from file_transaction import revert_patch as revert_patch\n'
+                   'from file_transaction import commit\n\n\n'
+                   'def apply(plan):\n    return commit(plan)\n\n\n'
+                   'def save_report(plan):\n    return plan\n')
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(check_vendored, 'OMITTED', {'engine.py': {'save_report'}})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def vendored(self, text):
+        return text.replace('from file_transaction', 'from .file_transaction')
+
+    def test_re_export_may_not_be_dropped_even_in_an_omitting_module(self):
+        up = self.REEXPORT_UP
+        ven = self.vendored(up.replace(
+            'from file_transaction import revert_patch as revert_patch\n', '')).replace(
+            'def save_report(plan):\n    return plan\n', '').rstrip('\n') + '\n'
+        self.write('engine.py', up, ven)
+        self.assertEqual(self.drift()['engine.py'], [
+            'import dropped from arxml_handler: from file_transaction import revert_patch '
+            'as revert_patch'])
+
+    def test_name_listed_in_all_may_not_be_dropped(self):
+        up = self.REEXPORT_UP.replace(
+            'from file_transaction import revert_patch as revert_patch\n',
+            'from file_transaction import revert_patch\n') + '\n\n__all__ = ["revert_patch"]\n'
+        ven = self.vendored(up.replace('from file_transaction import revert_patch\n', ''))
+        ven = ven.replace('def save_report(plan):\n    return plan\n\n\n', '')
+        self.write('engine.py', up, ven)
+        self.assertIn('import dropped from arxml_handler: from file_transaction import '
+                      'revert_patch', self.drift()['engine.py'])
+
+    def test_name_only_used_by_an_omitted_function_may_be_dropped(self):
+        up = self.REEXPORT_UP.replace(
+            'from file_transaction import revert_patch as revert_patch\n',
+            'from file_transaction import revert_patch\n').replace(
+            'return plan\n', 'return revert_patch(plan)\n')
+        ven = self.vendored(up.replace('from file_transaction import revert_patch\n', ''))
+        ven = ven.replace('\n\ndef save_report(plan):\n    return revert_patch(plan)\n', '')
+        self.write('engine.py', up, ven)
+        self.assertEqual(self.drift(), {})
+
+    def test_name_used_by_kept_code_may_not_be_dropped(self):
+        up = self.REEXPORT_UP.replace(
+            'from file_transaction import revert_patch as revert_patch\n',
+            'from file_transaction import revert_patch\n').replace(
+            'return commit(plan)', 'return commit(revert_patch(plan))')
+        ven = self.vendored(up.replace('from file_transaction import revert_patch\n', ''))
+        ven = ven.replace('def save_report(plan):\n    return plan\n', '').rstrip('\n') + '\n'
+        self.write('engine.py', up, ven)
+        self.assertIn('import dropped from arxml_handler: from file_transaction import '
+                      'revert_patch', self.drift()['engine.py'])
+
+
 class DriftIsReportedTests(CheckVendoredCase):
     def setUp(self):
         super().setUp()
@@ -231,6 +289,11 @@ class DriftIsReportedTests(CheckVendoredCase):
         self.assertIn('import dropped from arxml_handler: from __future__ import annotations',
                       self.problems())
 
+    def test_unused_import_dropped_in_a_module_without_omissions_is_reported(self):
+        self.write('engine.py', PLAIN_UP.replace('import json\n', 'import json\nimport os\n'),
+                   PLAIN_VEN)
+        self.assertIn('import dropped from arxml_handler: import os', self.problems())
+
     def test_extra_import_is_reported(self):
         self.write('engine.py', PLAIN_UP, PLAIN_VEN.replace('import json\n', 'import json\nimport os\n'))
         self.assertIn('import not in arxml_handler: import os', self.problems())
@@ -247,13 +310,34 @@ class DriftIsReportedTests(CheckVendoredCase):
         duplicate = '\n\ndef dump(value):\n    return json.dumps(value)\n'
         self.write('engine.py', PLAIN_UP, PLAIN_VEN + duplicate)
         problems = self.problems()
-        self.assertIn('defined more than once in CodeGen Studio: dump', problems)
+        self.assertTrue(any(p.startswith('defined more than once in CodeGen Studio: dump')
+                            for p in problems), problems)
         self.assertIn('only in CodeGen Studio: dump (occurrence 2)', problems)
 
     def test_duplicate_in_arxml_handler_is_reported_too(self):
         duplicate = '\n\ndef dump(value):\n    return json.dumps(value)\n'
         self.write('engine.py', PLAIN_UP + duplicate, PLAIN_VEN)
-        self.assertIn('defined more than once in arxml_handler: dump', self.problems())
+        self.assertTrue(any(p.startswith('defined more than once in arxml_handler: dump')
+                            for p in self.problems()), self.problems())
+
+    def test_identical_repeated_statements_are_not_drift(self):
+        stubs = ('\n\n@overload\ndef pick(x: int) -> int: ...\n\n\n'
+                 '@overload\ndef pick(x: str) -> str: ...\n\n\n'
+                 'def pick(x):\n    return x\n\n\nX = 1\nX = X + 1\n')
+        self.write('engine.py', PLAIN_UP + stubs, PLAIN_VEN + stubs)
+        self.assertEqual(self.drift(), {})
+
+    def test_repeated_statement_with_a_different_body_is_still_reported(self):
+        stubs = '\n\nX = 1\nX = X + 1\n'
+        self.write('engine.py', PLAIN_UP + stubs, PLAIN_VEN + stubs.replace('X + 1', 'X + 2'))
+        self.assertTrue(self.problems()[0].startswith('X (occurrence 2) differs'))
+
+    def test_parenthesised_value_behind_a_local_annotation_is_kept(self):
+        body = '\n\ndef total(a, b):\n    x: int = (a + b)\n    return x\n'
+        self.write('engine.py', PLAIN_UP + body, PLAIN_VEN + body)
+        self.assertEqual(self.drift(), {})
+        self.write('engine.py', PLAIN_UP + body, PLAIN_VEN + body.replace('(a + b)', 'a + b'))
+        self.assertTrue(self.problems()[0].startswith('total differs'))
 
     def test_reordered_statements_are_reported(self):
         head, rest = PLAIN_VEN.split('def collect', 1)
@@ -400,6 +484,19 @@ class RefTests(CheckVendoredCase):
     def test_ref_accepts_a_tree_id(self):
         tree = self.git('rev-parse', 'HEAD^{tree}')
         self.assertEqual(self.drift(ref=tree), {})
+
+    def test_option_like_ref_is_refused(self):
+        code, _, err = self.run_main(str(self.up), '--ref=--output=x')
+        self.assertEqual(code, 2)
+        self.assertIn('cannot start with', err)
+
+    def test_folder_that_is_not_a_repository_is_unreadable(self):
+        plain = Path(self._tmp.name) / 'plain'
+        plain.mkdir()
+        (plain / 'engine.py').write_text(PLAIN_UP)
+        code, _, err = self.run_main(str(plain), '--ref', 'HEAD')
+        self.assertEqual(code, 2)
+        self.assertIn('not a git repository', err)
 
     def test_unknown_ref_is_unreadable(self):
         code, _, err = self.run_main(str(self.up), '--ref', 'no-such-ref')

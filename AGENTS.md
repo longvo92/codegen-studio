@@ -34,12 +34,13 @@ Allowed adaptations (everything else must match upstream; `packaging/check_vendo
 - annotations of local variables that keep mypy quiet (never evaluated; class fields must match). Today: `proof_nodes` in `patch_engine.py`, until `dev/sr-architecture-additions` carries it upstream;
 - the package `__init__.py`.
 
-Synced from: arxml_handler `dev/sr-architecture-additions` (`4e27ad9`) merged with `main` (`eff4179` plus the `prepare_patch` PR #7); `check_vendored.py` prints this (`SYNCED_FROM`) on every run. Until the S/R work is merged upstream, the check passes only against that merged tree, not against `main` alone. Build it without touching any checkout and pin the check to it:
+Synced from: arxml_handler `dev/sr-architecture-additions` (`4e27ad9`) merged with `main` (`0054cb3`, which carries `prepare_patch`); `check_vendored.py` prints this (`SYNCED_FROM`) on every run and it is updated with every sync. The S/R architecture work is not on `main` yet, so the check passes only against that merged tree, not against `main` alone. Build the tree without touching any checkout and pin the check to it:
 ```
-TREE=$(git -C <arxml_handler> merge-tree --write-tree origin/dev/sr-architecture-additions origin/main)
-python packaging/check_vendored.py <arxml_handler> --ref $TREE
+git -C <arxml_handler> fetch origin
+TREE=$(git -C <arxml_handler> merge-tree --write-tree origin/dev/sr-architecture-additions origin/main) || exit 1
+python packaging/check_vendored.py <arxml_handler> --ref "$TREE"
 ```
-After the S/R work is merged, use `--ref origin/main`. `--ref` reads `git show <rev>:<file>`, so uncommitted edits never change the answer; without it the working tree is read. Exit 0 no drift, 1 drift, 2 unreadable input. Update `SYNCED_FROM` with every sync. `ARXML_HANDLER_DIR` (and `ARXML_HANDLER_REF`) run the same check inside the unit tests.
+`merge-tree` exits non-zero on a conflict, so the `|| exit 1` stops there. Once `dev/sr-architecture-additions` is merged upstream, use `--ref origin/main` instead. `--ref` reads the files of that tree with `git show`, so uncommitted edits never change the answer; without it the working tree is read. Exit 0 no drift, 1 drift, 2 unreadable input (bad ref, not a repository, NUL bytes, none of the modules). `ARXML_HANDLER_DIR` (and `ARXML_HANDLER_REF`) run the same check inside the unit tests.
 
 ## User documentation
 `resources/help/user_guide.md` (shown by Help → User guide) and its translation `user_guide_vi.md` are a **user manual** of the desktop viewer, not a change log or a design note. `README.md` is a short landing page; `docs/cli.md` is the CLI reference; `CHANGELOG.md` and `docs/architecture.md` hold history and maintainer detail.

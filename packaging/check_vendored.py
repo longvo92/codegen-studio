@@ -50,7 +50,7 @@ VENDORED = ROOT / 'compare_tool' / 'arxml_handler'
 # The upstream state the vendored copy was last synced from. Printed on every
 # run so a pass or a failure always says which upstream it speaks about.
 SYNCED_FROM = ('arxml_handler dev/sr-architecture-additions 4e27ad9 '
-               'merged with main eff4179 and PR #7 (prepare_patch)')
+               'merged with main 0054cb3')
 
 # upstream module -> same file name in the vendored package
 MODULES = (
@@ -123,20 +123,22 @@ def _local_annotation_edits(tree):
                 continue
             if (isinstance(node, ast.AnnAssign) and node.value is not None
                     and isinstance(node.target, ast.Name)
-                    and node.target.end_lineno == node.value.lineno):
-                edits.add((node.value.lineno, node.target.end_col_offset,
-                           node.value.col_offset))
+                    and node.target.end_lineno == node.annotation.lineno
+                    and node.annotation.end_lineno == node.annotation.lineno):
+                edits.add((node.annotation.lineno, node.target.end_col_offset,
+                           node.annotation.end_col_offset))
             stack.extend(ast.iter_child_nodes(node))
     return edits
 
 
 def _drop_local_annotations(text):
-    """`x: T = v` inside a function becomes `x = v` (same line)."""
+    """`x: T = v` inside a function becomes `x = v`: only the `: T` span is
+    cut, the rest of the line (parentheses included) stays as written."""
     lines = [l.encode('utf-8') for l in text.split('\n')]
     for lineno, start, end in sorted(_local_annotation_edits(ast.parse(text)),
                                      reverse=True):
         line = lines[lineno - 1]
-        lines[lineno - 1] = line[:start] + b' = ' + line[end:]
+        lines[lineno - 1] = line[:start] + line[end:]
     return '\n'.join(l.decode('utf-8') for l in lines)
 
 
@@ -189,12 +191,24 @@ def _used_names(tree):
     return used
 
 
+def _exported_names(tree):
+    """Names listed in a top-level `__all__ = [...]`."""
+    names = set()
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == '__all__' for t in node.targets)
+                and isinstance(node.value, (ast.List, ast.Tuple))):
+            names.update(e.value for e in node.value.elts
+                         if isinstance(e, ast.Constant) and isinstance(e.value, str))
+    return names
+
+
 def _parse(text):
-    """(imports, used names, ordered [(key, source)]) of one normalised module.
+    """(imports, exported, ordered [(key, source, used names)]) of one module.
 
     Imports come back as {(module, name, asname): bound name}; every other
     top-level statement keeps its own text, with the comment lines directly
-    above it, in source order.
+    above it, in source order, plus the names it uses.
     """
     tree = ast.parse(text)
     lines = text.split('\n')
@@ -229,20 +243,31 @@ def _parse(text):
                 body.append(line)
             elif line.strip():
                 body.append(line.rstrip())
-        blocks.append((key, '\n'.join(body)))
-    return imports, _used_names(tree), blocks
+        blocks.append((key, '\n'.join(body), _used_names(node)))
+    return imports, _exported_names(tree), blocks
 
 
 def _unique(blocks):
-    """Blocks with repeated keys numbered, and the repeated keys."""
-    seen, result, repeated = {}, [], []
+    """[(key, source)] with repeated keys numbered, and {key: count}."""
+    seen, result = {}, []
     for key, source in blocks:
         seen[key] = seen.get(key, 0) + 1
         if seen[key] > 1:
-            repeated.append(key)
             key = '{} (occurrence {})'.format(key, seen[key])
         result.append((key, source))
-    return result, repeated
+    return result, seen
+
+
+def _dropped_import_ok(triple, name, up_bound, kept_names, exported):
+    """An upstream import the copy lacks is allowed only when the module omits
+    functions (OMITTED), nothing kept uses the name, it is no `x as x`
+    re-export and no `__all__` entry."""
+    module, symbol, asname = triple
+    if module == '__future__' or not OMITTED.get(name):
+        return False
+    if asname and asname == symbol:
+        return False
+    return up_bound not in kept_names and up_bound not in exported
 
 
 def compare_module(name, upstream, vendored):
@@ -251,11 +276,11 @@ def compare_module(name, upstream, vendored):
     Raises ValueError for text that is not source code at all (NUL bytes).
     """
     try:
-        up_imports, _up_used, up_blocks = _parse(_upstream_text(name, upstream))
+        up_imports, up_exported, up_blocks = _parse(_upstream_text(name, upstream))
     except SyntaxError as exc:
         return ['cannot parse arxml_handler module: {}'.format(exc)]
     try:
-        ven_imports, ven_used, ven_blocks = _parse(_vendored_text(name, vendored))
+        ven_imports, _ven_exported, ven_blocks = _parse(_vendored_text(name, vendored))
     except SyntaxError as exc:
         return ['cannot parse vendored module: {}'.format(exc)]
     problems = []
@@ -263,18 +288,26 @@ def compare_module(name, upstream, vendored):
 
     for triple in sorted(set(ven_imports) - set(up_imports)):
         problems.append('import not in arxml_handler: {}'.format(_describe(triple)))
+    kept_names = set()
+    for key, _source, names in up_blocks:
+        if key not in omitted:
+            kept_names |= names
     for triple in sorted(set(up_imports) - set(ven_imports)):
-        module = triple[0]
-        if module == '__future__' or up_imports[triple] in ven_used:
+        if not _dropped_import_ok(triple, name, up_imports[triple], kept_names, up_exported):
             problems.append('import dropped from arxml_handler: {}'.format(_describe(triple)))
 
-    up_blocks = [b for b in up_blocks if b[0] not in omitted]
-    up_blocks, up_repeated = _unique(up_blocks)
-    ven_blocks, ven_repeated = _unique(ven_blocks)
-    for key in up_repeated:
-        problems.append('defined more than once in arxml_handler: {}'.format(key))
-    for key in ven_repeated:
-        problems.append('defined more than once in CodeGen Studio: {}'.format(key))
+    up_blocks = [(k, src) for k, src, _names in up_blocks if k not in omitted]
+    ven_blocks = [(k, src) for k, src, _names in ven_blocks]
+    up_blocks, up_counts = _unique(up_blocks)
+    ven_blocks, ven_counts = _unique(ven_blocks)
+    for key in sorted(set(up_counts) | set(ven_counts)):
+        up_n, ven_n = up_counts.get(key, 0), ven_counts.get(key, 0)
+        if ven_n > max(up_n, 1):
+            problems.append('defined more than once in CodeGen Studio: {} ({} vs {} in '
+                            'arxml_handler)'.format(key, ven_n, up_n))
+        elif up_n > max(ven_n, 1):
+            problems.append('defined more than once in arxml_handler: {} ({} vs {} in '
+                            'CodeGen Studio)'.format(key, up_n, ven_n))
     up_map, ven_map = dict(up_blocks), dict(ven_blocks)
     for key, source in up_blocks:
         if key not in ven_map:
@@ -307,21 +340,30 @@ def _read_working_tree(root, name):
     return path.read_text(encoding='utf-8') if path.is_file() else None
 
 
-def _read_ref(root, ref, name):
-    """File `name` as of `ref`, or None when the ref has no such file."""
+def _git(root, *args):
     try:
-        done = subprocess.run(['git', '-C', str(root), 'show', '{}:./{}'.format(ref, name)],
+        return subprocess.run(('git', '-C', str(root)) + args,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except OSError as exc:
         raise CheckError('cannot run git: {}'.format(exc)) from exc
+
+
+def _resolve_ref(root, ref):
+    """The tree object id `ref` (commit, branch, tag or tree) points to."""
+    if ref.startswith('-'):
+        raise CheckError('{}: a revision cannot start with "-"'.format(ref))
+    if _git(root, 'rev-parse', '--git-dir').returncode != 0:
+        raise CheckError('{}: not a git repository'.format(root))
+    done = _git(root, 'rev-parse', '--verify', '--quiet', ref + '^{tree}')
     if done.returncode != 0:
-        probe = subprocess.run(['git', '-C', str(root), 'rev-parse', '--verify', '--quiet',
-                                ref + '^{tree}'],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if probe.returncode != 0:
-            raise CheckError('{}: not a revision or tree of this repository'.format(ref))
-        return None
-    return done.stdout.decode('utf-8')
+        raise CheckError('{}: not a revision or tree of {}'.format(ref, root))
+    return done.stdout.decode('ascii').strip()
+
+
+def _read_ref(root, tree, name):
+    """File `name` of the tree object `tree`, or None when it has no such file."""
+    done = _git(root, 'show', '{}:./{}'.format(tree, name))
+    return done.stdout.decode('utf-8') if done.returncode == 0 else None
 
 
 def check(upstream_root, vendored_root=VENDORED, ref=None):
@@ -330,9 +372,10 @@ def check(upstream_root, vendored_root=VENDORED, ref=None):
     Raises CheckError when nothing can be compared and ValueError/OSError for
     unreadable files; the caller reports those as exit code 2.
     """
+    tree = _resolve_ref(upstream_root, ref) if ref else None
     upstream = {}
     for name in MODULES:
-        upstream[name] = (_read_ref(upstream_root, ref, name) if ref
+        upstream[name] = (_read_ref(upstream_root, tree, name) if ref
                           else _read_working_tree(upstream_root, name))
     if all(text is None for text in upstream.values()):
         raise CheckError('none of the engine modules found in {}{}'.format(
