@@ -81,7 +81,9 @@ def prepare_patch(plan: Plan, xsd: str | Path | None = None) -> tuple[Dataset, s
         raise PatcherError("Preflight blocked: resolve all errors, conflicts and unsupported items")
     if not plan.operations:
         raise PatcherError("No ADD changes to apply")
-    if is_within(plan.master.folder, plan.source.folder) or is_within(plan.source.folder, plan.master.folder):
+    if is_within(plan.master.folder, plan.source.folder) or is_within(
+        plan.source.folder, plan.master.folder
+    ):
         raise PatcherError("Master and Source must be separate folders with no nesting")
     plan.master.assert_unchanged()
     plan.source.assert_unchanged()

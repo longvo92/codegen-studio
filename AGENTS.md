@@ -24,6 +24,17 @@ Compare AUTOSAR MATLAB/Simulink generated-code folders or ZIPs, check RTE/ARXML 
 - The comparison core runs without a GUI; viewer dependencies stay optional and lazily loaded. HTML reports are self-contained and work offline.
 - Never overwrite a published version or artifact; `compare_tool.__version__` and `CHANGELOG.md` move together on an authorized release.
 
+## Vendored ARXML engine
+`compare_tool/arxml_handler/` is vendored from the standalone `arxml_handler` repository (github.com/longvo92/arxml_handler), which is the source of truth: S/R features and engine fixes land there first and are copied here. Do not fix the engine here without porting the fix upstream. The package must stay Python 3.8 compatible and imports nothing from `compare_tool` except `from .. import APP_NAME, __version__` (`tests/test_arxml_vendor_boundary.py`).
+Allowed adaptations (everything else must match upstream; `packaging/check_vendored.py` undoes exactly these and reports every other difference):
+- relative imports instead of flat module imports;
+- `APP_NAME` and `__version__` from the package in the plan header of `diff_engine.py`, instead of upstream's literal tool name and version;
+- the user-facing word "Undo" instead of "Revert Last Apply";
+- `patch_engine.apply_patch` split into `prepare_patch` (validated output, no write; used by `fix_suggestions`) and a thin `apply_patch`; the report-export functions of `patch_engine` (`save_report` and helpers) are not vendored;
+- local-variable annotations that keep mypy quiet (never evaluated);
+- the package `__init__.py`.
+Check after every sync: `python packaging/check_vendored.py <path-to-arxml_handler-checkout>` (exit 1 lists the drift; the checkout must contain every engine module, so it must include the architecture additions the copy was derived from). Set `ARXML_HANDLER_DIR` to run the same check inside the unit tests.
+
 ## User documentation
 `resources/help/user_guide.md` (shown by Help → User guide) and its translation `user_guide_vi.md` are a **user manual** of the desktop viewer, not a change log or a design note. `README.md` is a short landing page; `docs/cli.md` is the CLI reference; `CHANGELOG.md` and `docs/architecture.md` hold history and maintainer detail.
 - Write for someone using the app, in task order (Code Check, Auto Fix, Compare, settings). Name menus and buttons exactly as the GUI shows them (check `qtviewer/app.py` and the Vietnamese labels in `qtviewer/vi.py`). Give the steps and the result; skip how it works inside.
