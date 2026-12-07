@@ -16,3 +16,7 @@ codegen-review.json
 # throwaway demo folders and scratch fixtures for manual verification
 scratch/
 report_quick.html
+
+# Claude Code: git worktrees and machine-local settings
+.claude/worktrees/
+.claude/settings.local.json
