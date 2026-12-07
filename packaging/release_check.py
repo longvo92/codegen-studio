@@ -35,7 +35,8 @@ def declared_version():
 def changelog_section(version):
     """(body, heading) for `## [version]`, or (None, None) when absent."""
     text = CHANGELOG.read_text(encoding='utf-8')
-    heads = list(re.finditer(r'^## \[([^\]]+)\].*$', text, re.M))
+    # `## [1.4.0] — date` and the bare `## Unreleased` this repo's CHANGELOG uses
+    heads = list(re.finditer(r'^## \[?([^\]\s]+)\]?.*$', text, re.M))
     for i, h in enumerate(heads):
         if h.group(1) == version:
             end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
