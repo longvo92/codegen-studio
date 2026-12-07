@@ -3,6 +3,7 @@
 import fnmatch
 import hashlib
 import os
+import signal
 import xml.etree.ElementTree as ET
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -187,15 +188,62 @@ def _semantic_info(rel, old_text, new_text):
 # compares stay in-process: starting workers costs more than they would save.
 PARALLEL_MIN_PAIRS = 50
 MAX_WORKERS = 8
+# A pair whose two files together are larger than this is always compared in
+# this process, never in the pool: up to MAX_WORKERS big ARXML or A2L files
+# held in memory at once is what could turn a scan that passes sequentially
+# into a MemoryError.
+_POOL_MAX_PAIR_BYTES = 32 * 1024 * 1024
+# What a worker sends back instead of a result when it ran out of memory; the
+# calling process then redoes that pair itself.
+_RETRY_IN_PROCESS = '__retry_in_process__'
+# Environment switch for the worker count, read when scan(workers=None): `1`
+# keeps the scan in one process, another positive whole number caps the
+# workers. Anything else is an error, never silently ignored.
+SCAN_WORKERS_ENV = 'COMPARE_TOOL_SCAN_WORKERS'
+
+
+def configured_workers():
+    """The worker count scan() uses when not told: min(CPUs, MAX_WORKERS),
+    capped by COMPARE_TOOL_SCAN_WORKERS. Raises ValueError for a bad value."""
+    default = min(os.cpu_count() or 1, MAX_WORKERS)
+    raw = os.environ.get(SCAN_WORKERS_ENV, '').strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ValueError('{} must be a positive whole number (1 = no worker '
+                         'processes), got {!r}'.format(SCAN_WORKERS_ENV, raw))
+    return min(value, default)
+
+
+def _worker_init():
+    """Workers ignore Ctrl+C: the calling process gets it, and stops them."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
 def _compare_task(old_root, new_root, rel, user_rules):
     """One file pair, run in a worker process. Fail-safe exactly like the
-    in-process loop: an exception becomes the same loud 'error' entry."""
+    in-process loop: an exception becomes the same loud 'error' entry, except
+    running out of memory, which is handed back to be redone in the caller."""
     try:
         return compare_file(old_root, new_root, rel, user_rules)
+    except MemoryError:
+        return _RETRY_IN_PROCESS
     except Exception as e:
         return _error_result('compare failed: {}: {}'.format(type(e).__name__, e))
+
+
+def _pair_bytes(old_root, new_root, rel):
+    """Combined size of the two files; unknown (None) when one cannot be read,
+    which is then left to the in-process comparison to report."""
+    try:
+        return (os.path.getsize(os.path.join(old_root, rel)) +
+                os.path.getsize(os.path.join(new_root, rel)))
+    except OSError:
+        return None
 
 
 class _PairCompare:
@@ -204,9 +252,13 @@ class _PairCompare:
 
     The caller consumes pairs in sorted path order, so progress is reported
     from the calling process and the result dict is built in the same order as
-    an in-process scan. If the worker pool itself fails (cannot start, a
-    worker dies, the arguments cannot be sent), the pair is simply compared
-    here instead: the answer is the same, never a missing or empty one.
+    an in-process scan. A pair is compared here instead of in a worker when it
+    is large (_POOL_MAX_PAIR_BYTES), when its worker ran out of memory, or when
+    the pool itself fails (cannot start, a worker dies, the arguments cannot be
+    sent): the answer is the same, never a missing or empty one.
+
+    ``fallbacks`` counts the pooled pairs that had to be redone here, so a pool
+    that quietly never works is visible (it is 0 on the normal path).
     """
 
     def __init__(self, old_root, new_root, pairs, user_rules, workers):
@@ -214,26 +266,37 @@ class _PairCompare:
         self._rules = user_rules
         self._pool = None
         self._futures = {}
+        self.fallbacks = 0
         if workers is None:
-            workers = min(os.cpu_count() or 1, MAX_WORKERS)
+            workers = configured_workers()
         if workers > 1 and len(pairs) >= PARALLEL_MIN_PAIRS:
             try:
-                self._pool = ProcessPoolExecutor(max_workers=workers)
+                self._pool = ProcessPoolExecutor(max_workers=workers,
+                                                 initializer=_worker_init)
                 for rel in pairs:
+                    size = _pair_bytes(old_root, new_root, rel)
+                    if size is None or size > _POOL_MAX_PAIR_BYTES:
+                        continue
                     self._futures[rel] = self._pool.submit(
                         _compare_task, old_root, new_root, rel, user_rules)
-            except Exception:
+            except BaseException as exc:
                 self.close()
+                if not isinstance(exc, Exception):
+                    raise  # Ctrl+C while submitting: stop, with no pool left
 
     def result(self, rel):
         future = self._futures.pop(rel, None)
         if future is not None:
             try:
-                return future.result()
+                outcome = future.result()
             except Exception:
                 # pool-level failure only: _compare_task catches every
                 # per-file exception itself
                 self.close()
+            else:
+                if outcome != _RETRY_IN_PROCESS:
+                    return outcome
+            self.fallbacks += 1
         # in-process: a failure here reaches the caller's per-file handler
         return compare_file(self._args[0], self._args[1], rel, self._rules)
 
@@ -373,9 +436,10 @@ def scan(old_root, new_root, progress=None, exclude=(), include=(), fold=(),
     come back as 'identical' (see fold_status).
     user_rules: extra noise patterns from a --rules file, applied on top of the
     built-in ones (see compare_tool.userrules).
-    workers: processes that compare file pairs; None picks min(CPUs, 8), 1 (or
-    fewer than PARALLEL_MIN_PAIRS pairs) compares in this process. The results
-    are the same either way, in the same sorted order."""
+    workers: processes that compare file pairs; None picks min(CPUs, 8), capped
+    by COMPARE_TOOL_SCAN_WORKERS (see configured_workers; a bad value raises
+    ValueError); 1 (or fewer than PARALLEL_MIN_PAIRS pairs) compares in this
+    process. The results are the same either way, in the same sorted order."""
     cache = {}
     fold = tuple(fold)
     old_errors, new_errors = [], []

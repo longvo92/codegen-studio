@@ -15,8 +15,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import (APP_NAME, __version__, consistency, serialize, sources, theme, userrules,
-               zipsource)
+from . import (APP_NAME, __version__, consistency, scanner, serialize, sources, theme,
+               userrules, zipsource)
 from .diff_engine import RULES
 from .fileio import write_text_atomic
 from .fix_suggestions import AutoFixError, apply_auto_fix, changed_files, plan_auto_fix
@@ -691,6 +691,11 @@ def _run_terminal(ap, args, zip_temp, user_rules, checker_config):
             stream.reconfigure(errors='replace')
     if args.report is None and not args.no_report:
         args.report = default_report_name(args.arxml_only)
+
+    try:
+        scanner.configured_workers()
+    except ValueError as e:
+        ap.error(str(e))
 
     old_root, old_zip, new_root, new_zip, kinds = _resolve_sources(ap, args, zip_temp)
 
