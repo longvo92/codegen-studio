@@ -24,6 +24,24 @@ Compare AUTOSAR MATLAB/Simulink generated-code folders or ZIPs, check RTE/ARXML 
 - The comparison core runs without a GUI; viewer dependencies stay optional and lazily loaded. HTML reports are self-contained and work offline.
 - Never overwrite a published version or artifact; `compare_tool.__version__` and `CHANGELOG.md` move together on an authorized release.
 
+## Vendored ARXML engine
+`compare_tool/arxml_handler/` is vendored from the standalone `arxml_handler` repository (github.com/longvo92/arxml_handler), which is the source of truth: S/R features and engine fixes land there first and are copied here. Do not fix the engine here without porting the fix upstream. The package must stay Python 3.8 compatible and imports nothing from `compare_tool` except `from .. import APP_NAME, __version__` (`tests/test_arxml_vendor_boundary.py`).
+Allowed adaptations (everything else must match upstream; `packaging/check_vendored.py` undoes exactly these, each only where named, and reports every other difference):
+- relative imports instead of flat module imports;
+- `APP_NAME` and `__version__` from the package in the plan header (`Plan.report` in `diff_engine.py`), instead of upstream's literal tool name and version;
+- the user-facing word "Undo" instead of "Revert Last Apply" (`file_transaction.py`);
+- the report-export functions of `patch_engine` (`save_report` and helpers) are not vendored, and the imports only they used may be dropped;
+- annotations of local variables that keep mypy quiet (never evaluated; class fields must match). Today: `proof_nodes` in `patch_engine.py`, until `dev/sr-architecture-additions` carries it upstream;
+- the package `__init__.py`.
+
+Synced from: arxml_handler `dev/sr-architecture-additions` (`4e27ad9`) merged with `main` (`0054cb3`, which carries `prepare_patch`); `check_vendored.py` prints this (`SYNCED_FROM`) on every run and it is updated with every sync. The S/R architecture work is not on `main` yet, so the check passes only against that merged tree, not against `main` alone. Build the tree without touching any checkout and pin the check to it:
+```
+git -C <arxml_handler> fetch origin
+TREE=$(git -C <arxml_handler> merge-tree --write-tree origin/dev/sr-architecture-additions origin/main) || exit 1
+python packaging/check_vendored.py <arxml_handler> --ref "$TREE"
+```
+`merge-tree` exits non-zero on a conflict, so the `|| exit 1` stops there. Once `dev/sr-architecture-additions` is merged upstream, use `--ref origin/main` instead. `--ref` reads the files of that tree with `git show`, so uncommitted edits never change the answer; without it the working tree is read. Exit 0 no drift, 1 drift, 2 unreadable input (bad ref, not a repository, NUL bytes, none of the modules). `ARXML_HANDLER_DIR` (and `ARXML_HANDLER_REF`) run the same check inside the unit tests.
+
 ## User documentation
 `resources/help/user_guide.md` (shown by Help → User guide) and its translation `user_guide_vi.md` are a **user manual** of the desktop viewer, not a change log or a design note. `README.md` is a short landing page; `docs/cli.md` is the CLI reference; `CHANGELOG.md` and `docs/architecture.md` hold history and maintainer detail.
 - Write for someone using the app, in task order (Code Check, Auto Fix, Compare, settings). Name menus and buttons exactly as the GUI shows them (check `qtviewer/app.py` and the Vietnamese labels in `qtviewer/vi.py`). Give the steps and the result; skip how it works inside.
