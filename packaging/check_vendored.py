@@ -7,38 +7,50 @@ after undoing the adaptations AGENTS.md allows, and exits 1 listing every
 drifted or missing module.
 
     python packaging/check_vendored.py <path-to-arxml_handler-checkout>
+    python packaging/check_vendored.py <checkout> --ref <rev-or-tree>
 
-Exit codes: 0 no drift, 1 drift, 2 the checkout or the vendored folder cannot
-be read. Standard library only, Python 3.8 syntax.
+Without --ref the working tree of the checkout is read. With --ref the files
+come from `git show <rev>:<file>`, so uncommitted edits in the checkout never
+change the answer; <rev> may be a commit, a branch or the tree printed by
+`git merge-tree --write-tree`.
 
-The allowed adaptations, applied before comparing:
+Exit codes: 0 no drift, 1 drift, 2 the checkout, the ref or the vendored folder
+cannot be read (including a checkout with none of the engine modules).
+Standard library only, Python 3.8 syntax.
 
-* relative imports (`from .x import y` is `from x import y`); the set of
-  top-level imports must be a subset of upstream's (an omitted function may
-  leave an import unused), and their order is not compared;
+The allowed adaptations, applied before comparing and only where named:
+
+* relative imports (`from .x import y` is `from x import y`);
 * `from .. import APP_NAME, __version__` replaces the literal tool name and
-  version in the plan header (diff_engine.py);
-* the user-facing word "Undo" replaces "Revert Last Apply";
-* patch_engine.apply_patch is split into prepare_patch (plan to validated
-  output, no write) and a thin apply_patch that commits;
-* the report-export functions of patch_engine are not vendored (OMITTED);
-* annotations of local variables (never evaluated) may differ, which is what
-  keeps mypy quiet in CodeGen Studio;
+  version in the plan header, `Plan.report` of diff_engine.py;
+* the user-facing word "Undo" replaces "Revert Last Apply" (file_transaction.py);
+* the report-export functions of patch_engine are not vendored (OMITTED), and
+  the imports only they used may be dropped; every other upstream import must
+  stay, `from __future__` imports always;
+* annotations of local variables (never evaluated, they only feed mypy) may
+  differ; annotations of class fields may not;
 * the package `__init__.py` has no upstream counterpart.
 
-Everything else, including whitespace inside a statement, must match; line
-endings, blank lines and trailing spaces are ignored.
+Everything else must match: the ordered top-level statements of each module,
+including whitespace inside a statement and inside multi-line strings. Line
+endings, trailing spaces and blank lines between statements are ignored.
 """
 
 import argparse
 import ast
 import difflib
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VENDORED = ROOT / 'compare_tool' / 'arxml_handler'
+
+# The upstream state the vendored copy was last synced from. Printed on every
+# run so a pass or a failure always says which upstream it speaks about.
+SYNCED_FROM = ('arxml_handler dev/sr-architecture-additions 4e27ad9 '
+               'merged with main eff4179 and PR #7 (prepare_patch)')
 
 # upstream module -> same file name in the vendored package
 MODULES = (
@@ -53,65 +65,146 @@ OMITTED = {
     'patch_engine.py': {'report_text', '_write_reports', '_report_path',
                         '_publish', 'save_report'},
 }
-# top-level definitions only the vendored copy has
-ADDED = {'patch_engine.py': {'prepare_patch'}}
+# modules where the user-facing word differs
+UNDO_MODULES = {'file_transaction.py'}
+# (module, class, function) of the plan header carrying tool name and version
+HEADER = ('diff_engine.py', 'Plan', 'report')
 
-_APPLY_HEAD = 'def apply_patch(plan: Plan, xsd: str | Path | None = None) -> PatchResult:'
-_PREPARE_HEAD = ('def prepare_patch(plan: Plan, xsd: str | Path | None = None)'
-                 ' -> tuple[Dataset, set[Path], dict]:\n'
-                 '    """Build and validate the exact output without modifying either input."""\n')
-_PREPARE_TAIL = ('    return serialized, changed, report\n\n\n' + _APPLY_HEAD + '\n'
-                 '    serialized, changed, report = prepare_patch(plan, xsd)\n')
-
-
-def _lines(text):
-    return [l.rstrip() for l in text.replace('\r\n', '\n').split('\n')]
+_PACKAGE_IMPORT = re.compile(r'(?m)^from \.\. import APP_NAME, __version__$')
+_RELATIVE_IMPORT = re.compile(r'(?m)^(\s*)from \.(\w+) import ')
+_TOOL = re.compile(r'^(\s+)"tool": "[^"\n]*",$')
+_VERSION = re.compile(r'^(\s+)"version": "[^"\n]*",$')
 
 
-def _drop_local_annotations(text):
-    """`x: T = v` inside a function becomes `x = v`: local annotations are
-    never evaluated, they only feed the type checker."""
-    tree = ast.parse(text)
-    lines = [l.encode('utf-8') for l in text.split('\n')]
-    edits = []
+class CheckError(Exception):
+    """The inputs cannot be compared (exit 2), as opposed to drift (exit 1)."""
+
+
+def _newlines(text):
+    if '\x00' in text:
+        raise ValueError('NUL byte in source')
+    return text.replace('\r\n', '\n')
+
+
+def _function_lines(tree, class_name, function_name):
+    """1-based inclusive line range of `class_name.function_name`, or None."""
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef) and item.name == function_name:
+                    return item.lineno, item.end_lineno
+    return None
+
+
+def _rewrite_header(text):
+    """Upstream's literal tool name and version become APP_NAME/__version__,
+    inside the plan header function only (one line stays one line)."""
+    span = _function_lines(ast.parse(text), HEADER[1], HEADER[2])
+    if span is None:
+        return text
+    lines = text.split('\n')
+    for index in range(span[0] - 1, span[1]):
+        lines[index] = _TOOL.sub(r'\1"tool": APP_NAME,', lines[index])
+        lines[index] = _VERSION.sub(r'\1"version": __version__,', lines[index])
+    return '\n'.join(lines)
+
+
+def _local_annotation_edits(tree):
+    """(line, start, end) of `x: T = v` assignments inside function bodies,
+    skipping nested classes, whose annotated names are fields."""
+    edits = set()
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        for node in ast.walk(fn):
+        stack = list(fn.body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, ast.ClassDef):
+                continue
             if (isinstance(node, ast.AnnAssign) and node.value is not None
                     and isinstance(node.target, ast.Name)
                     and node.target.end_lineno == node.value.lineno):
-                edits.append((node.value.lineno, node.target.end_col_offset,
-                              node.value.col_offset))
-    for lineno, start, end in sorted(set(edits), reverse=True):
+                edits.add((node.value.lineno, node.target.end_col_offset,
+                           node.value.col_offset))
+            stack.extend(ast.iter_child_nodes(node))
+    return edits
+
+
+def _drop_local_annotations(text):
+    """`x: T = v` inside a function becomes `x = v` (same line)."""
+    lines = [l.encode('utf-8') for l in text.split('\n')]
+    for lineno, start, end in sorted(_local_annotation_edits(ast.parse(text)),
+                                     reverse=True):
         line = lines[lineno - 1]
         lines[lineno - 1] = line[:start] + b' = ' + line[end:]
     return '\n'.join(l.decode('utf-8') for l in lines)
 
 
-def _imports(tree):
-    """Top-level imports as (module, name) pairs; `import x` is (x, '')."""
-    found = set()
-    for node in tree.body:
-        if isinstance(node, ast.Import):
-            found.update((a.name, '') for a in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            module = '.' * node.level + (node.module or '')
-            found.update((module, a.name) for a in node.names)
-    return found
+def _upstream_text(name, text):
+    text = _newlines(text)
+    if name == HEADER[0]:
+        text = _rewrite_header(text)
+    if name in UNDO_MODULES:
+        text = text.replace('Revert Last Apply', 'Undo')
+    return _drop_local_annotations(text)
 
 
-def _blocks(text):
-    """(imports, [(key, source)]) for the top-level statements of `text`.
+def _vendored_text(name, text):
+    text = _newlines(text)
+    if name == HEADER[0]:
+        text = _PACKAGE_IMPORT.sub('', text)
+    text = _RELATIVE_IMPORT.sub(r'\1from \2 import ', text)
+    return _drop_local_annotations(text)
 
-    Imports are returned as a set so their order does not matter; every other
-    statement keeps its own text, with the comment lines directly above it.
+
+def _bound_names(node):
+    """(module, name, asname) triples of an import, plus the names it binds."""
+    if isinstance(node, ast.Import):
+        triples = [(a.name, '', a.asname or '') for a in node.names]
+        bound = [(a.asname or a.name.split('.')[0]) for a in node.names]
+    else:
+        module = '.' * node.level + (node.module or '')
+        triples = [(module, a.name, a.asname or '') for a in node.names]
+        bound = [(a.asname or a.name) for a in node.names]
+    return list(zip(triples, bound))
+
+
+def _protected_lines(tree):
+    """Lines that belong to a multi-line string literal: whitespace there is
+    data and is compared exactly."""
+    protected = set()
+    for node in ast.walk(tree):
+        is_text = ((isinstance(node, ast.Constant) and isinstance(node.value, str))
+                   or isinstance(node, ast.JoinedStr))
+        if is_text and node.end_lineno > node.lineno:
+            protected.update(range(node.lineno, node.end_lineno + 1))
+    return protected
+
+
+def _used_names(tree):
+    used = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            used.add(node.id)
+    return used
+
+
+def _parse(text):
+    """(imports, used names, ordered [(key, source)]) of one normalised module.
+
+    Imports come back as {(module, name, asname): bound name}; every other
+    top-level statement keeps its own text, with the comment lines directly
+    above it, in source order.
     """
     tree = ast.parse(text)
     lines = text.split('\n')
+    protected = _protected_lines(tree)
+    imports = {}
     blocks = []
+    kinds = {}
     for index, node in enumerate(tree.body):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
+            imports.update(_bound_names(node))
             continue
         first = min([node.lineno] + [d.lineno for d in getattr(node, 'decorator_list', [])])
         previous_end = tree.body[index - 1].end_lineno if index else 0
@@ -122,82 +215,137 @@ def _blocks(text):
         elif (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
               and isinstance(node.value.value, str)):
             key = '__doc__'
+        elif isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
+            key = ', '.join(t.id for t in node.targets)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            key = node.target.id
         else:
-            key = '{}@{}'.format(type(node).__name__, lines[node.lineno - 1].strip())
-        body = [l for l in lines[first - 1:node.end_lineno] if l.strip()]
+            kinds[type(node).__name__] = kinds.get(type(node).__name__, 0) + 1
+            key = '{} #{}'.format(type(node).__name__, kinds[type(node).__name__])
+        body = []
+        for number in range(first, node.end_lineno + 1):
+            line = lines[number - 1]
+            if number in protected:
+                body.append(line)
+            elif line.strip():
+                body.append(line.rstrip())
         blocks.append((key, '\n'.join(body)))
-    return _imports(tree), blocks
+    return imports, _used_names(tree), blocks
 
 
-def _upstream_text(text):
-    text = '\n'.join(_lines(text))
-    text = re.sub(r'(?m)^(\s+)"tool": "[^"\n]*",$', r'\1"tool": APP_NAME,', text)
-    text = re.sub(r'(?m)^(\s+)"version": "[^"\n]*",$', r'\1"version": __version__,', text)
-    return text.replace('Revert Last Apply', 'Undo')
-
-
-def _merge_prepare(text):
-    """Undo the prepare_patch split: its head becomes apply_patch's head and
-    the thin wrapper disappears."""
-    if _PREPARE_HEAD.split('\n')[0] not in text or _PREPARE_TAIL not in text:
-        return text
-    text = text.replace(_PREPARE_TAIL, '')
-    return text.replace(_PREPARE_HEAD, _APPLY_HEAD + '\n')
-
-
-def normalise(upstream, vendored):
-    """Both sources in comparable form: (imports, blocks) each."""
-    up = _drop_local_annotations(_upstream_text(upstream))
-    ven = '\n'.join(_lines(vendored))
-    ven = re.sub(r'(?m)^from \.\. import APP_NAME, __version__$', '', ven)
-    ven = _merge_prepare(ven)
-    ven = _drop_local_annotations(ven)
-    ven = re.sub(r'(?m)^(\s*)from \.(\w+) import ', r'\1from \2 import ', ven)
-    return _blocks(up), _blocks(ven)
+def _unique(blocks):
+    """Blocks with repeated keys numbered, and the repeated keys."""
+    seen, result, repeated = {}, [], []
+    for key, source in blocks:
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] > 1:
+            repeated.append(key)
+            key = '{} (occurrence {})'.format(key, seen[key])
+        result.append((key, source))
+    return result, repeated
 
 
 def compare_module(name, upstream, vendored):
-    """Human-readable drift lines for one module; an empty list means it matches."""
+    """Human-readable drift lines for one module; an empty list means it matches.
+
+    Raises ValueError for text that is not source code at all (NUL bytes).
+    """
     try:
-        (up_imports, up_blocks), (ven_imports, ven_blocks) = normalise(upstream, vendored)
+        up_imports, _up_used, up_blocks = _parse(_upstream_text(name, upstream))
     except SyntaxError as exc:
-        return ['cannot parse: {}'.format(exc)]
+        return ['cannot parse arxml_handler module: {}'.format(exc)]
+    try:
+        ven_imports, ven_used, ven_blocks = _parse(_vendored_text(name, vendored))
+    except SyntaxError as exc:
+        return ['cannot parse vendored module: {}'.format(exc)]
     problems = []
-    extra = ven_imports - up_imports
-    for module, symbol in sorted(extra):
-        problems.append('import not in arxml_handler: from {} import {}'.format(module, symbol))
-    omitted, added = OMITTED.get(name, set()), ADDED.get(name, set())
-    up_map = dict(up_blocks)
-    ven_map = dict(ven_blocks)
+    omitted = OMITTED.get(name, set())
+
+    for triple in sorted(set(ven_imports) - set(up_imports)):
+        problems.append('import not in arxml_handler: {}'.format(_describe(triple)))
+    for triple in sorted(set(up_imports) - set(ven_imports)):
+        module = triple[0]
+        if module == '__future__' or up_imports[triple] in ven_used:
+            problems.append('import dropped from arxml_handler: {}'.format(_describe(triple)))
+
+    up_blocks = [b for b in up_blocks if b[0] not in omitted]
+    up_blocks, up_repeated = _unique(up_blocks)
+    ven_blocks, ven_repeated = _unique(ven_blocks)
+    for key in up_repeated:
+        problems.append('defined more than once in arxml_handler: {}'.format(key))
+    for key in ven_repeated:
+        problems.append('defined more than once in CodeGen Studio: {}'.format(key))
+    up_map, ven_map = dict(up_blocks), dict(ven_blocks)
     for key, source in up_blocks:
-        if key in omitted:
-            continue
         if key not in ven_map:
             problems.append('missing in CodeGen Studio: {}'.format(key))
         elif ven_map[key] != source:
             diff = difflib.unified_diff(source.split('\n'), ven_map[key].split('\n'),
                                         'arxml_handler', 'vendored', n=1, lineterm='')
-            problems.append('{} differs:\n    {}'.format(
-                key, '\n    '.join(list(diff)[2:14])))
+            problems.append('{} differs:\n    {}'.format(key, '\n    '.join(list(diff)[2:14])))
     for key, _source in ven_blocks:
-        if key not in up_map and key not in added:
+        if key not in up_map:
             problems.append('only in CodeGen Studio: {}'.format(key))
-    for key in sorted(omitted & set(ven_map)):
+    for key in sorted(omitted & {k for k, _ in ven_blocks}):
         problems.append('{} is vendored but listed as omitted'.format(key))
+    up_order = [k for k, _ in up_blocks if k in ven_map]
+    ven_order = [k for k, _ in ven_blocks if k in up_map]
+    if up_order != ven_order:
+        problems.append('statement order differs: arxml_handler {} vs vendored {}'.format(
+            up_order, ven_order))
     return problems
 
 
-def check(upstream_root, vendored_root=VENDORED):
-    """{file name: [problem, ...]} for every module that drifted."""
+def _describe(triple):
+    module, name, asname = triple
+    text = 'import {}'.format(module) if not name else 'from {} import {}'.format(module, name)
+    return text + (' as {}'.format(asname) if asname else '')
+
+
+def _read_working_tree(root, name):
+    path = Path(root) / name
+    return path.read_text(encoding='utf-8') if path.is_file() else None
+
+
+def _read_ref(root, ref, name):
+    """File `name` as of `ref`, or None when the ref has no such file."""
+    try:
+        done = subprocess.run(['git', '-C', str(root), 'show', '{}:./{}'.format(ref, name)],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as exc:
+        raise CheckError('cannot run git: {}'.format(exc)) from exc
+    if done.returncode != 0:
+        probe = subprocess.run(['git', '-C', str(root), 'rev-parse', '--verify', '--quiet',
+                                ref + '^{tree}'],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if probe.returncode != 0:
+            raise CheckError('{}: not a revision or tree of this repository'.format(ref))
+        return None
+    return done.stdout.decode('utf-8')
+
+
+def check(upstream_root, vendored_root=VENDORED, ref=None):
+    """{file name: [problem, ...]} for every module that drifted.
+
+    Raises CheckError when nothing can be compared and ValueError/OSError for
+    unreadable files; the caller reports those as exit code 2.
+    """
+    upstream = {}
+    for name in MODULES:
+        upstream[name] = (_read_ref(upstream_root, ref, name) if ref
+                          else _read_working_tree(upstream_root, name))
+    if all(text is None for text in upstream.values()):
+        raise CheckError('none of the engine modules found in {}{}'.format(
+            upstream_root, ' at ' + ref if ref else ''))
     drift = {}
     for name in MODULES:
-        up_path, ven_path = Path(upstream_root) / name, Path(vendored_root) / name
-        if not up_path.is_file():
-            drift[name] = ['missing in arxml_handler: {}'.format(up_path)]
+        ven_path = Path(vendored_root) / name
+        if upstream[name] is None:
+            drift[name] = ['missing in arxml_handler']
         elif not ven_path.is_file():
             drift[name] = ['missing in CodeGen Studio: {}'.format(ven_path)]
         else:
-            problems = compare_module(name, up_path.read_text(encoding='utf-8'),
+            problems = compare_module(name, upstream[name],
                                       ven_path.read_text(encoding='utf-8'))
             if problems:
                 drift[name] = problems
@@ -211,17 +359,19 @@ def check(upstream_root, vendored_root=VENDORED):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('arxml_handler', help='path to an arxml_handler checkout')
+    parser.add_argument('--ref', help='read the files from this git revision or tree '
+                                      'instead of the working tree')
     parser.add_argument('--vendored', default=str(VENDORED), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    if not Path(args.arxml_handler).is_dir() or not Path(args.vendored).is_dir():
-        print('check_vendored: not a directory: {}'.format(
-            args.arxml_handler if not Path(args.arxml_handler).is_dir() else args.vendored),
-            file=sys.stderr)
-        return 2
+    for folder in (args.arxml_handler, args.vendored):
+        if not Path(folder).is_dir():
+            print('check_vendored: not a directory: {}'.format(folder), file=sys.stderr)
+            return 2
+    print('check_vendored: vendored copy synced from {}'.format(SYNCED_FROM))
     try:
-        drift = check(args.arxml_handler, args.vendored)
-    except (OSError, UnicodeDecodeError) as exc:
-        print('check_vendored: cannot read files: {}'.format(exc), file=sys.stderr)
+        drift = check(args.arxml_handler, args.vendored, args.ref)
+    except (CheckError, OSError, ValueError) as exc:
+        print('check_vendored: cannot compare: {}'.format(exc), file=sys.stderr)
         return 2
     if not drift:
         print('check_vendored: {} modules match arxml_handler'.format(len(MODULES)))

@@ -9,6 +9,7 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent.parent / 'compare_tool' / 'arxml_handler'
 ALLOWED_OUTWARD = {'APP_NAME', '__version__'}
+DYNAMIC_IMPORTS = {'import_module', '__import__'}
 
 
 def _outward_imports(path):
@@ -28,6 +29,14 @@ def _outward_imports(path):
             for alias in node.names:
                 if alias.name.split('.')[0] == 'compare_tool':
                     found.append((node.lineno, 'import ' + alias.name))
+        elif isinstance(node, ast.Call):
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, 'attr', '')
+            if name in DYNAMIC_IMPORTS:
+                found.append((node.lineno, 'dynamic import via ' + name))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value.split('.')[0].strip() == 'compare_tool':
+                found.append((node.lineno, 'string naming compare_tool: ' + node.value))
     return found
 
 
@@ -55,6 +64,11 @@ class VendoredBoundaryTests(unittest.TestCase):
             'from .. import APP_NAME, report': 1,
             'from .paths import is_within': 0,
             'import os': 0,
+            'import importlib; importlib.import_module("x")': 1,
+            'mod = __import__("x")': 1,
+            'name = "compare_tool.report"': 1,
+            'name = "compare_tool"': 1,
+            'name = "compare_tooling"': 0,
         }
         with tempfile.TemporaryDirectory() as tmp:
             for source, expected in cases.items():

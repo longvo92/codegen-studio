@@ -26,14 +26,20 @@ Compare AUTOSAR MATLAB/Simulink generated-code folders or ZIPs, check RTE/ARXML 
 
 ## Vendored ARXML engine
 `compare_tool/arxml_handler/` is vendored from the standalone `arxml_handler` repository (github.com/longvo92/arxml_handler), which is the source of truth: S/R features and engine fixes land there first and are copied here. Do not fix the engine here without porting the fix upstream. The package must stay Python 3.8 compatible and imports nothing from `compare_tool` except `from .. import APP_NAME, __version__` (`tests/test_arxml_vendor_boundary.py`).
-Allowed adaptations (everything else must match upstream; `packaging/check_vendored.py` undoes exactly these and reports every other difference):
+Allowed adaptations (everything else must match upstream; `packaging/check_vendored.py` undoes exactly these, each only where named, and reports every other difference):
 - relative imports instead of flat module imports;
-- `APP_NAME` and `__version__` from the package in the plan header of `diff_engine.py`, instead of upstream's literal tool name and version;
-- the user-facing word "Undo" instead of "Revert Last Apply";
-- `patch_engine.apply_patch` split into `prepare_patch` (validated output, no write; used by `fix_suggestions`) and a thin `apply_patch`; the report-export functions of `patch_engine` (`save_report` and helpers) are not vendored;
-- local-variable annotations that keep mypy quiet (never evaluated);
+- `APP_NAME` and `__version__` from the package in the plan header (`Plan.report` in `diff_engine.py`), instead of upstream's literal tool name and version;
+- the user-facing word "Undo" instead of "Revert Last Apply" (`file_transaction.py`);
+- the report-export functions of `patch_engine` (`save_report` and helpers) are not vendored, and the imports only they used may be dropped;
+- annotations of local variables that keep mypy quiet (never evaluated; class fields must match). Today: `proof_nodes` in `patch_engine.py`, until `dev/sr-architecture-additions` carries it upstream;
 - the package `__init__.py`.
-Check after every sync: `python packaging/check_vendored.py <path-to-arxml_handler-checkout>` (exit 1 lists the drift; the checkout must contain every engine module, so it must include the architecture additions the copy was derived from). Set `ARXML_HANDLER_DIR` to run the same check inside the unit tests.
+
+Synced from: arxml_handler `dev/sr-architecture-additions` (`4e27ad9`) merged with `main` (`eff4179` plus the `prepare_patch` PR #7); `check_vendored.py` prints this (`SYNCED_FROM`) on every run. Until the S/R work is merged upstream, the check passes only against that merged tree, not against `main` alone. Build it without touching any checkout and pin the check to it:
+```
+TREE=$(git -C <arxml_handler> merge-tree --write-tree origin/dev/sr-architecture-additions origin/main)
+python packaging/check_vendored.py <arxml_handler> --ref $TREE
+```
+After the S/R work is merged, use `--ref origin/main`. `--ref` reads `git show <rev>:<file>`, so uncommitted edits never change the answer; without it the working tree is read. Exit 0 no drift, 1 drift, 2 unreadable input. Update `SYNCED_FROM` with every sync. `ARXML_HANDLER_DIR` (and `ARXML_HANDLER_REF`) run the same check inside the unit tests.
 
 ## User documentation
 `resources/help/user_guide.md` (shown by Help → User guide) and its translation `user_guide_vi.md` are a **user manual** of the desktop viewer, not a change log or a design note. `README.md` is a short landing page; `docs/cli.md` is the CLI reference; `CHANGELOG.md` and `docs/architecture.md` hold history and maintainer detail.
