@@ -37,6 +37,9 @@ def run(argv=None):
     if gui:
         _console_window(False)
     try:
+        # main() returns 2 for an interrupted or crashed CLI run, and
+        # sys.exit(run()) below makes that the process exit code; only the
+        # viewer's exceptions (and SystemExit) escape to the handler
         return main(argv)
     except BaseException:
         # a GUI crash must stay visible: bring the console back before the

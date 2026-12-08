@@ -13,6 +13,7 @@ import argparse
 import shutil
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 
 from . import (APP_NAME, __version__, consistency, scanner, serialize, sources, theme,
@@ -317,9 +318,32 @@ def _viewer_path(ap, arg):
 
 
 def main(argv=None):
+    """Run the tool and return its exit code (0 clean, 1 real changes, 2
+    incomplete or error).
+
+    A terminal run that is interrupted (Ctrl+C) or hits an unexpected
+    exception returns 2, never the interpreter's default 1: exit 1 means "real
+    changes found", so a CI gate could not tell a crashed compare from a
+    finished one. ``SystemExit`` (usage errors, ``--help``) passes through. The
+    viewer keeps its own crash handling and is not wrapped.
+    """
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = _parser()
     args = ap.parse_args(argv)
+    if _wants_viewer(args) and not args.export_config:
+        return _main(ap, args, argv)
+    try:
+        return _main(ap, args, argv)
+    except KeyboardInterrupt:
+        print('!! interrupted: compare incomplete', file=sys.stderr)
+        return 2
+    except Exception:
+        traceback.print_exc()
+        print('!! crashed: compare incomplete', file=sys.stderr)
+        return 2
+
+
+def _main(ap, args, argv):
     if args.clear_exclude:
         args.exclude = []
     from . import config as app_config
