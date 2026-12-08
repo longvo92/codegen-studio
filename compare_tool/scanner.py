@@ -508,6 +508,10 @@ def scan(old_root, new_root, progress=None, exclude=(), include=(), fold=(),
     diagnostics: a list that scan appends one PoolOutcome to when it returns
     (workers used, pairs redone in this process, first failure); a pool that
     fails never changes the results."""
+    if not isinstance(workers, int) or isinstance(workers, bool) or workers < 1:
+        raise ValueError('workers must be a whole number of 1 or more (pass '
+                         'scanner.configured_workers() to use the machine), got {!r}'
+                         .format(workers))
     cache = {}
     fold = tuple(fold)
     old_errors, new_errors = [], []

@@ -316,6 +316,14 @@ class PoolBehaviourTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             scanner.configured_workers()
 
+    def test_scan_refuses_a_worker_count_that_is_not_a_positive_whole_number(self):
+        # workers=None used to mean "configured"; it is an error now, not a
+        # silent one-process run, so a caller that meant to opt in notices
+        for value in (None, 0, -1, 2.0, '2', True):
+            with self.subTest(value=value), self.assertRaises(ValueError) as ctx:
+                self.scan(workers=value)
+            self.assertIn('configured_workers()', str(ctx.exception))
+
     def test_an_explicit_count_starts_the_pool(self):
         os.environ[scanner.SCAN_WORKERS_ENV] = '1'
         with mock.patch.object(scanner, 'ProcessPoolExecutor', _InlinePool):
@@ -611,6 +619,30 @@ class CliPoolReportTests(unittest.TestCase):
         self.assertIn('warning: worker processes failed (BrokenProcessPool: worker died); '
                       '8 pairs compared in one process', err)
         self.assertIn('  Workers: 2, redone in-process: 8', out)
+
+    def test_the_warning_also_appears_in_report_mode(self):
+        report = self.root / 'r.html'
+        from compare_tool.main import main
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _FailingPool), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([str(self.root / 'old'), str(self.root / 'new'), '--report', str(report)])
+        self.assertEqual(code, 1)
+        self.assertTrue(report.stat().st_size > 0)
+        self.assertIn('warning: worker processes failed (BrokenProcessPool: worker died); '
+                      '8 pairs compared in one process', err.getvalue())
+        self.assertNotIn('Workers:', out.getvalue())  # only --no-report prints diagnostics
+
+    def test_the_warning_survives_a_report_that_cannot_be_written(self):
+        from compare_tool.main import main
+        out, err = io.StringIO(), io.StringIO()
+        missing = self.root / 'no-such-folder' / 'r.html'
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _FailingPool), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([str(self.root / 'old'), str(self.root / 'new'), '--report', str(missing)])
+        self.assertEqual(code, 2)  # no record was left: incomplete, as before the pool existed
+        self.assertIn('REPORT NOT WRITTEN', err.getvalue())
+        self.assertIn('warning: worker processes failed (BrokenProcessPool', err.getvalue())
 
     def test_one_redone_pair_reads_in_the_singular(self):
         _PoolFaultPool.fail = {'m3.c': ValueError('bad')}

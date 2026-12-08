@@ -31,9 +31,10 @@ def write_trees(folder):
         side.mkdir(parents=True, exist_ok=True)
     for i in range(PAIRS):
         name = 'module_{:03d}.c'.format(i)
-        (old / name).write_text(_text(i, i), encoding='utf-8', newline='\n')
+        # bytes, not write_text(newline=): that argument needs Python 3.10
+        (old / name).write_bytes(_text(i, i).encode('utf-8'))
         value = i + 1 if i % CHANGED_EVERY == 0 else i
-        (new / name).write_text(_text(i, value), encoding='utf-8', newline='\n')
+        (new / name).write_bytes(_text(i, value).encode('utf-8'))
     return old, new
 
 

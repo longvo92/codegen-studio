@@ -14,7 +14,7 @@ All notable changes to this project are documented here. Versions follow
 
 ### If you script this tool
 
-- `scanner.scan()` now defaults to `workers=1` (one process). A script that wants worker processes passes `workers=scanner.configured_workers()` and, because workers are started with `spawn`, must guard its entry point with `if __name__ == "__main__":`; without the guard each worker re-runs the script. The command line and the viewer are unchanged.
+- `scanner.scan()` now defaults to `workers=1` (one process). `workers=None` (which meant "configured") is now a `ValueError`. A script that wants worker processes passes `workers=scanner.configured_workers()` and, because workers are started with `spawn`, must guard its entry point with `if __name__ == "__main__":`; without the guard each worker re-runs the script. The command line and the viewer are unchanged.
 - `scan(diagnostics=[])` appends a `PoolOutcome(workers, redone, failure)`. Scripts that parse `--no-report` output see one new line, `Workers: <N>, redone in-process: <K>`, after `Paths:`, and a possible `warning: worker processes failed ...` line on stderr; the exit code is unaffected.
 - An interrupted or crashed run used to exit 1 (the code for "real changes found") or, for Ctrl+C under `python -m compare_tool`, a signal status such as 130. It now always exits 2, so a CI gate no longer mistakes it for a finished compare with changes.
 
