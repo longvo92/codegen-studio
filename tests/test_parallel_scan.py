@@ -275,6 +275,7 @@ class PoolBehaviourTests(unittest.TestCase):
 
     def test_the_size_limit_is_a_documented_constant(self):
         self.assertEqual(scanner._POOL_MAX_PAIR_BYTES, 32 * 1024 * 1024)
+        self.assertEqual(scanner._POOL_INFLIGHT_BYTES, 64 * 1024 * 1024)
 
     # -- the off switch ------------------------------------------------------
 
@@ -736,6 +737,369 @@ class LibraryDefaultTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(marks.read_text(), 'x', 'the script body ran more than once')
             self.assertEqual(proc.stdout.strip(), "60 ['real-change']")
+
+
+def _sized_tree(root, kib):
+    """One pair per entry of ``kib``: that many KiB a side, a changed first
+    line in the new file, files m00.c, m01.c, ... so the sorted order is the
+    list order."""
+    for side in ('old', 'new'):
+        (root / side).mkdir(parents=True, exist_ok=True)
+    for i, size in enumerate(kib):
+        lines = [('int v{:03d}_{:06d};'.format(i, n)).ljust(63) + '\n' for n in range(size * 16)]
+        # bytes, so a pair is the same size on Windows (no CRLF) and elsewhere
+        (root / 'old' / 'm{:02d}.c'.format(i)).write_bytes(''.join(lines).encode('ascii'))
+        lines[0] = ('int changed{:03d};'.format(i)).ljust(63) + '\n'
+        (root / 'new' / 'm{:02d}.c'.format(i)).write_bytes(''.join(lines).encode('ascii'))
+
+
+class _MeteredFuture(Future):
+    """A finished future that counts as in flight until the caller asks for
+    its result, which is when the scan has consumed the pair."""
+
+    def __init__(self, pool, rel):
+        super().__init__()
+        self._pool = pool
+        self._rel = rel
+
+    def result(self, timeout=None):
+        self._pool.inflight.pop(self._rel, None)
+        self._pool.events.append(('consume', self._rel))
+        return super().result(timeout)
+
+
+class _MeteredPool(_InlinePool):
+    """Records the raw bytes of the pairs handed to it and not yet consumed."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.inflight = {}
+        self.events = []   # ('submit', rel, bytes, bytes in flight, pairs in flight) / ('consume', rel)
+
+    def submit(self, fn, *args):
+        old_root, new_root, rel = args[0], args[1], args[2]
+        size = (os.path.getsize(os.path.join(old_root, rel)) +
+                os.path.getsize(os.path.join(new_root, rel)))
+        self.inflight[rel] = size
+        self.events.append(('submit', rel, size, sum(self.inflight.values()), len(self.inflight)))
+        self.submitted.append(rel)
+        future = _MeteredFuture(self, rel)
+        try:
+            future.set_result(fn(*args))
+        except BaseException as exc:
+            future.set_exception(exc)
+        return future
+
+
+class MemoryBudgetTests(unittest.TestCase):
+    """Pairs are handed to the pool lazily, so the raw bytes in flight stay
+    under _POOL_INFLIGHT_BYTES; the results are still those of one process."""
+
+    KIB = 1024
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        for name, value in (('PARALLEL_MIN_PAIRS', 1),
+                            ('_POOL_INFLIGHT_BYTES', 100 * self.KIB),
+                            ('_POOL_MAX_PAIR_BYTES', 10 * 1024 * self.KIB)):
+            patcher = mock.patch.object(scanner, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        _InlinePool.instances = []
+
+    def scan(self, **kwargs):
+        return scanner.scan(self.root / 'old', self.root / 'new', **kwargs)
+
+    def metered(self, kib, workers=4):
+        _sized_tree(self.root, kib)
+        expected = self.scan(workers=1)
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _MeteredPool):
+            results = self.scan(workers=workers)
+        self.assertEqual(results, expected)
+        self.assertEqual(list(results), list(expected))
+        return _InlinePool.instances[0]
+
+    def submits(self, pool):
+        return [e for e in pool.events if e[0] == 'submit']
+
+    def test_bytes_in_flight_stay_within_the_budget_but_pairs_overlap(self):
+        pool = self.metered([10, 10, 20, 10, 10, 10, 15, 10, 10, 10, 10, 10])
+        submits = self.submits(pool)
+        self.assertEqual(len(submits), 12)
+        self.assertLessEqual(max(e[3] for e in submits), 100 * self.KIB)
+        self.assertGreaterEqual(max(e[4] for e in submits), 3, 'nothing ran side by side')
+
+    def test_the_next_pair_goes_out_as_results_are_consumed(self):
+        pool = self.metered([10, 10, 20, 10, 10, 10, 15, 10, 10, 10, 10, 10])
+        submits = [e[1] for e in pool.events if e[0] == 'submit']
+        self.assertEqual(submits, ['m{:02d}.c'.format(i) for i in range(12)])
+        # m05 did not fit beside m00..m03 (100 KiB): it waited for m00's result
+        first_consume = pool.events.index(('consume', 'm00.c'))
+        self.assertGreater(pool.events.index(
+            [e for e in pool.events if e[:2] == ('submit', 'm05.c')][0]), first_consume)
+
+    def test_a_pair_larger_than_the_budget_runs_alone(self):
+        # 120 KiB pair against a 100 KiB budget
+        pool = self.metered([10, 10, 60, 10, 10])
+        by_rel = {e[1]: e for e in self.submits(pool)}
+        self.assertEqual(by_rel['m02.c'][3], by_rel['m02.c'][2], 'it started beside another pair')
+        self.assertEqual(by_rel['m03.c'][3], by_rel['m03.c'][2], 'a pair started beside the big one')
+        self.assertEqual(by_rel['m04.c'][4], 2)  # it did run beside m03
+
+    def test_nothing_is_submitted_up_front_beyond_the_budget(self):
+        _sized_tree(self.root, [10] * 12)
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _MeteredPool):
+            compare = scanner._PairCompare(
+                self.root / 'old', self.root / 'new',
+                ['m{:02d}.c'.format(i) for i in range(12)], (), 4)
+            try:
+                pool = _InlinePool.instances[0]
+                self.assertEqual(len(pool.submitted), 5)  # 5 x 20 KiB fills 100 KiB
+            finally:
+                compare.close()
+
+    def test_a_pair_too_large_for_a_worker_is_compared_alone_in_this_process(self):
+        _sized_tree(self.root, [10, 10, 10, 30, 10, 10, 10])
+        expected = self.scan(workers=1)
+        real = scanner.compare_file
+        events = []
+
+        def recording(old_root, new_root, rel, *args, **kwargs):
+            pool = _InlinePool.instances[0]
+            # the inline pool runs its tasks through this function too; only a
+            # pair that was never submitted is compared by the calling process
+            if rel not in pool.submitted:
+                pool.events.append(('parent', rel))
+                events.append(('parent', rel, dict(pool.inflight)))
+            return real(old_root, new_root, rel, *args, **kwargs)
+
+        # 60 KiB for m03 against a 50 KiB worker limit: parent only
+        with mock.patch.object(scanner, '_POOL_MAX_PAIR_BYTES', 50 * self.KIB), \
+                mock.patch.object(scanner, 'ProcessPoolExecutor', _MeteredPool), \
+                mock.patch.object(scanner, 'compare_file', recording):
+            results = self.scan(workers=4)
+        self.assertEqual(results, expected)
+        pool = _InlinePool.instances[0]
+        self.assertNotIn('m03.c', pool.submitted)
+        parent = [e for e in events if e[1] == 'm03.c']
+        self.assertEqual(len(parent), 1)
+        self.assertEqual(parent[0][2], {}, 'the big pair overlapped pairs held by workers')
+        # and nothing after it was handed out before it was done
+        compared_at = pool.events.index(('parent', 'm03.c'))
+        later = [i for i, e in enumerate(pool.events) if e[0] == 'submit' and e[1] > 'm03.c']
+        self.assertTrue(later)
+        self.assertTrue(all(i > compared_at for i in later),
+                        'a pair was handed to a worker before the big one was done')
+        self.assertEqual(sorted(pool.submitted), ['m{:02d}.c'.format(i) for i in (0, 1, 2, 4, 5, 6)])
+
+    def test_a_pair_a_worker_could_not_finish_for_lack_of_memory_is_redone_alone(self):
+        _sized_tree(self.root, [10] * 8)
+        expected = self.scan(workers=1)
+        real = scanner.compare_file
+        real_wait = scanner.wait_for_futures
+        attempts = []
+        waits = []
+
+        def flaky(old_root, new_root, rel, user_rules=()):
+            if rel == 'm01.c':
+                attempts.append(len(waits))   # how many waits came before this attempt
+                if len(attempts) == 1:
+                    raise MemoryError()       # the worker's attempt
+            return real(old_root, new_root, rel, user_rules)
+
+        def recording_wait(futures, *args, **kwargs):
+            futures = list(futures)
+            waits.append(len(futures))
+            return real_wait(futures, *args, **kwargs)
+
+        diagnostics = []
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _MeteredPool), \
+                mock.patch.object(scanner, 'compare_file', flaky), \
+                mock.patch.object(scanner, 'wait_for_futures', recording_wait):
+            results = self.scan(workers=4, diagnostics=diagnostics)
+        self.assertEqual(results, expected)
+        self.assertEqual(attempts, [0, 1], 'the parent redid the pair before the others finished')
+        self.assertEqual(len(waits), 1)
+        self.assertGreaterEqual(waits[0], 1, 'no other pair was in flight to wait for')
+        self.assertEqual(diagnostics[0], scanner.PoolOutcome(4, 1, None))
+
+    def test_a_pair_whose_size_cannot_be_read_is_left_to_this_process(self):
+        _sized_tree(self.root, [10] * 4)
+        expected = self.scan(workers=1)
+        real = scanner._pair_bytes
+
+        def unreadable(old_root, new_root, rel):
+            return None if rel == 'm01.c' else real(old_root, new_root, rel)
+
+        with mock.patch.object(scanner, '_pair_bytes', unreadable), \
+                mock.patch.object(scanner, 'ProcessPoolExecutor', _MeteredPool):
+            results = self.scan(workers=2)
+        self.assertEqual(results, expected)
+        self.assertNotIn('m01.c', _InlinePool.instances[0].submitted)
+
+    def test_a_real_pool_with_a_tiny_budget_gives_the_one_process_answer_in_order(self):
+        _sized_tree(self.root, [4] * 10)
+        expected = self.scan(workers=1)
+        for budget in (1, 20 * self.KIB):
+            with self.subTest(budget=budget), \
+                    mock.patch.object(scanner, '_POOL_INFLIGHT_BYTES', budget):
+                diagnostics = []
+                results = self.scan(workers=2, diagnostics=diagnostics)
+                self.assertEqual(results, expected)
+                self.assertEqual(list(results), list(expected))
+                self.assertEqual(diagnostics[0], scanner.PoolOutcome(2, 0, None))
+        self.assertEqual(_wait_for_children(), [])
+
+    def test_a_dead_pool_still_redoes_the_pairs_it_never_received(self):
+        _sized_tree(self.root, [10] * 12)
+        expected = self.scan(workers=1)
+        diagnostics = []
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _FailingPool):
+            results = self.scan(workers=4, diagnostics=diagnostics)
+        self.assertEqual(results, expected)
+        self.assertEqual(diagnostics[0].redone, 12)  # sent ones and the ones still waiting
+
+
+class _FakeProcess:
+    def __init__(self, fail=None):
+        self.terminated = False
+        self._fail = fail
+
+    def terminate(self):
+        if self._fail:
+            raise self._fail
+        self.terminated = True
+
+
+class AbortTests(unittest.TestCase):
+    def test_terminate_workers_prefers_the_python_314_call(self):
+        calls = []
+
+        class Pool:
+            _processes = {1: _FakeProcess()}
+
+            def terminate_workers(self):
+                calls.append('terminate_workers')
+
+        pool = Pool()
+        scanner._terminate_workers(pool)
+        self.assertEqual(calls, ['terminate_workers'])
+        self.assertFalse(pool._processes[1].terminated)
+
+    def test_terminate_workers_falls_back_to_the_process_table(self):
+        class Pool:
+            def __init__(self):
+                self._processes = {1: _FakeProcess(), 2: _FakeProcess(OSError('gone')),
+                                   3: _FakeProcess(ValueError('closed')), 4: _FakeProcess()}
+
+        pool = Pool()
+        scanner._terminate_workers(pool)
+        self.assertTrue(pool._processes[1].terminated and pool._processes[4].terminated)
+
+    def test_terminate_workers_tolerates_a_pool_without_either(self):
+        scanner._terminate_workers(object())
+        scanner._terminate_workers(types.SimpleNamespace(_processes=None))
+
+    def test_an_abort_cancels_pending_pairs_and_stops_the_workers(self):
+        class Pool(_InlinePool):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.stopped = False
+                self.futures = []
+
+            def submit(self, fn, *args):
+                self.submitted.append(args[2])
+                future = Future()   # never finishes: a pair a worker is still on
+                self.futures.append(future)
+                return future
+
+            def terminate_workers(self):
+                self.stopped = True
+
+        _InlinePool.instances = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _tree(root)
+            pairs = ['m{}.c'.format(i) for i in range(8)]
+            with mock.patch.object(scanner, 'ProcessPoolExecutor', Pool), \
+                    mock.patch.object(scanner, 'PARALLEL_MIN_PAIRS', 1):
+                compare = scanner._PairCompare(root / 'old', root / 'new', pairs, (), 2)
+                pool = _InlinePool.instances[0]
+                self.assertTrue(pool.futures)
+                compare.close(abort=True)
+                self.assertTrue(pool.stopped)
+                self.assertTrue(pool.shut_down)
+                self.assertTrue(all(f.cancelled() for f in pool.futures))
+
+    def test_a_finished_scan_waits_for_its_pool_instead_of_terminating_it(self):
+        class Pool(_InlinePool):
+            stopped = False
+
+            def terminate_workers(self):
+                Pool.stopped = True
+
+        _InlinePool.instances = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _tree(root)
+            with mock.patch.object(scanner, 'ProcessPoolExecutor', Pool), \
+                    mock.patch.object(scanner, 'PARALLEL_MIN_PAIRS', 1):
+                scanner.scan(root / 'old', root / 'new', workers=2)
+        self.assertFalse(Pool.stopped)
+        self.assertTrue(_InlinePool.instances[0].shut_down)
+
+
+class RealAbortTests(unittest.TestCase):
+    """An abort returns long before the pairs the workers are busy with would."""
+
+    SLOW = 25   # seconds one pair takes: far longer than the abort may
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        _tree(self.root)
+        self.marks = self.root / 'marks'
+        self.marks.mkdir()
+        patcher = mock.patch.object(scanner, 'PARALLEL_MIN_PAIRS', 1)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        env = mock.patch.dict(os.environ, {'COMPARE_TOOL_TEST_SLOW': str(self.SLOW),
+                                           'COMPARE_TOOL_TEST_MARKS': str(self.marks)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def abort_with(self, exc_type):
+        import time
+        started = []
+
+        def progress(done, total, rel):
+            # the first path is a one-sided file: wait until a worker is
+            # really inside a slow pair, then stop the scan
+            deadline = time.time() + 60
+            while not list(self.marks.iterdir()) and time.time() < deadline:
+                time.sleep(0.02)
+            started.append(time.time())
+            raise exc_type()
+
+        with mock.patch.object(scanner, '_compare_task', fault_pool.slow_task):
+            with self.assertRaises(exc_type):
+                scanner.scan(self.root / 'old', self.root / 'new', workers=2, progress=progress)
+        elapsed = time.time() - started[0]
+        self.assertTrue(list(self.marks.iterdir()), 'no worker ever started a pair')
+        self.assertLess(elapsed, self.SLOW / 3, 'the abort waited for the pairs in flight')
+        self.assertEqual(_wait_for_children(), [], 'a worker process was left running')
+
+    def test_a_progress_callback_that_stops_the_scan_does_not_wait_for_the_workers(self):
+        class Stop(Exception):
+            pass
+
+        self.abort_with(Stop)
+
+    def test_ctrl_c_does_not_wait_for_the_workers(self):
+        self.abort_with(KeyboardInterrupt)
 
 
 if __name__ == '__main__':
