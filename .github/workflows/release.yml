@@ -107,6 +107,27 @@ jobs:
             rm -f out.html
           done
 
+      # The demo above is just over the 50 pairs that start worker processes,
+      # and it passes whether or not they work: a pool that breaks (a blocked
+      # spawn, a crashing initializer) falls back to one process, correct but
+      # slow. This tree is 240 pairs, run with two workers, and the diagnostics
+      # line must say that nothing had to be redone in the calling process.
+      - name: Run both artifacts with worker processes
+        shell: bash
+        run: |
+          python packaging/pool_smoke.py pool-smoke
+          for tool in "dist/compare-tool.exe" "python dist/compare_tool.pyz"; do
+            set +e
+            COMPARE_TOOL_SCAN_WORKERS=2 $tool pool-smoke/old pool-smoke/new --no-report > pool.out
+            code=$?
+            set -e
+            grep -E "Workers:|warning" pool.out || true
+            test "$code" -eq 1 || { echo "::error::$tool exited $code, expected 1"; exit 1; }
+            grep -q "Workers: 2, redone in-process: 0" pool.out \
+              || { echo "::error::$tool did not run its worker processes cleanly"; exit 1; }
+          done
+          rm -rf pool-smoke pool.out
+
       - name: Verify Auto Fix in the frozen exe (lxml bundled)
         shell: pwsh
         run: |

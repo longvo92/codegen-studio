@@ -28,8 +28,21 @@ FAULTS = {
 }
 
 
+def _install_pool_fault():
+    """Every worker dies on its first pair, so the pool breaks."""
+    import fault_pool
+    from compare_tool import scanner
+    scanner.PARALLEL_MIN_PAIRS = 1
+    scanner._compare_task = fault_pool.exit_task
+
+
 def install(name):
-    """Make the terminal compare's scan raise the named fault."""
+    """Make the terminal compare fail the named way: its scan raises, or its
+    worker processes die (``pool-exit``, which also lets a small tree use the
+    pool; give the child COMPARE_TOOL_SCAN_WORKERS=2)."""
+    if name == 'pool-exit':
+        _install_pool_fault()
+        return
     from compare_tool import main
     main.scan = FAULTS[name]
 

@@ -2,10 +2,13 @@
 
 import fnmatch
 import hashlib
+import multiprocessing
 import os
 import signal
 import xml.etree.ElementTree as ET
+from collections import namedtuple
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from . import a2l_rules, arxml_rules, c_rules, filepair
@@ -196,16 +199,42 @@ _POOL_MAX_PAIR_BYTES = 32 * 1024 * 1024
 # What a worker sends back instead of a result when it ran out of memory; the
 # calling process then redoes that pair itself.
 _RETRY_IN_PROCESS = '__retry_in_process__'
-# Environment switch for the worker count, read when scan(workers=None): `1`
-# keeps the scan in one process, another positive whole number caps the
-# workers. Anything else is an error, never silently ignored.
+# Environment switch for the worker count that configured_workers() returns
+# (the CLI and the viewer pass it to scan()): `1` keeps the scan in one
+# process, another positive whole number caps the workers. Anything else is an
+# error, never silently ignored.
 SCAN_WORKERS_ENV = 'COMPARE_TOOL_SCAN_WORKERS'
+
+# What a scan reports about its worker processes (see scan(diagnostics=)):
+# the worker count it used (1 = no pool), the file pairs that were compared in
+# the calling process although they were meant for a worker, and the first
+# failure that caused it ('<ExceptionType>: <message>', None when nothing
+# failed). redone > 0 with failure None is only a worker running out of memory.
+PoolOutcome = namedtuple('PoolOutcome', 'workers redone failure')
+
+
+def _available_cpus():
+    """CPUs this process may use. os.cpu_count() counts the whole machine and
+    ignores an affinity mask, so a pinned or restricted process would start far
+    more workers than it can run. The newer calls are guarded: process_cpu_count
+    needs Python 3.13, sched_getaffinity does not exist on Windows or macOS."""
+    count = None
+    try:
+        if hasattr(os, 'process_cpu_count'):
+            count = os.process_cpu_count()
+        elif hasattr(os, 'sched_getaffinity'):
+            count = len(os.sched_getaffinity(0))
+    except OSError:
+        count = None
+    return count or os.cpu_count() or 1
 
 
 def configured_workers():
-    """The worker count scan() uses when not told: min(CPUs, MAX_WORKERS),
-    capped by COMPARE_TOOL_SCAN_WORKERS. Raises ValueError for a bad value."""
-    default = min(os.cpu_count() or 1, MAX_WORKERS)
+    """The worker count for a scan that should use the machine: min(available
+    CPUs, MAX_WORKERS), capped by COMPARE_TOOL_SCAN_WORKERS. Raises ValueError
+    for a bad value. scan() itself defaults to 1, so a caller opts in by
+    passing this."""
+    default = min(_available_cpus(), MAX_WORKERS)
     raw = os.environ.get(SCAN_WORKERS_ENV, '').strip()
     if not raw:
         return default
@@ -246,6 +275,13 @@ def _pair_bytes(old_root, new_root, rel):
         return None
 
 
+def _describe(exc):
+    """``<ExceptionType>: <message>`` on one line: what a pool failure is
+    reported as."""
+    text = ' '.join(str(exc).split())
+    return '{}: {}'.format(type(exc).__name__, text) if text else type(exc).__name__
+
+
 class _PairCompare:
     """Compares the files present on both sides, in worker processes when
     there are enough of them. ``result(rel)`` hands back one pair's result.
@@ -254,11 +290,16 @@ class _PairCompare:
     from the calling process and the result dict is built in the same order as
     an in-process scan. A pair is compared here instead of in a worker when it
     is large (_POOL_MAX_PAIR_BYTES), when its worker ran out of memory, or when
-    the pool itself fails (cannot start, a worker dies, the arguments cannot be
-    sent): the answer is the same, never a missing or empty one.
+    the pool or that pair's future fails: the answer is the same, never a
+    missing or empty one.
 
-    ``fallbacks`` counts the pooled pairs that had to be redone here, so a pool
-    that quietly never works is visible (it is 0 on the normal path).
+    Two failures are kept apart. The pool is dead (it could not start, a
+    worker died, an initializer crashed: BrokenProcessPool) and every pair not
+    yet returned is redone here. One future failed on its own (a result that
+    could not be sent back, say) and only that pair is redone; the pool keeps
+    working. Either way the first failure is recorded and every redone pair is
+    counted, so a pool that quietly never works is visible: ``outcome()`` is
+    ``PoolOutcome(workers, 0, None)`` on the normal path.
     """
 
     def __init__(self, old_root, new_root, pairs, user_rules, workers):
@@ -266,39 +307,59 @@ class _PairCompare:
         self._rules = user_rules
         self._pool = None
         self._futures = {}
-        self.fallbacks = 0
-        if workers is None:
-            workers = configured_workers()
+        self._pooled = frozenset()   # the pairs that were meant for a worker
+        self.workers = 1
+        self.redone = 0
+        self.failure = None
         if workers > 1 and len(pairs) >= PARALLEL_MIN_PAIRS:
+            self.workers = workers
+            eligible = []
+            for rel in pairs:
+                size = _pair_bytes(old_root, new_root, rel)
+                if size is not None and size <= _POOL_MAX_PAIR_BYTES:
+                    eligible.append(rel)
+            self._pooled = frozenset(eligible)
             try:
-                self._pool = ProcessPoolExecutor(max_workers=workers,
-                                                 initializer=_worker_init)
-                for rel in pairs:
-                    size = _pair_bytes(old_root, new_root, rel)
-                    if size is None or size > _POOL_MAX_PAIR_BYTES:
-                        continue
+                self._pool = ProcessPoolExecutor(
+                    max_workers=workers, mp_context=multiprocessing.get_context('spawn'),
+                    initializer=_worker_init)
+                for rel in eligible:
                     self._futures[rel] = self._pool.submit(
                         _compare_task, old_root, new_root, rel, user_rules)
             except BaseException as exc:
                 self.close()
                 if not isinstance(exc, Exception):
                     raise  # Ctrl+C while submitting: stop, with no pool left
+                self._note_failure(exc)  # every pooled pair is now redone here
+
+    def _note_failure(self, exc):
+        if self.failure is None:
+            self.failure = _describe(exc)
 
     def result(self, rel):
         future = self._futures.pop(rel, None)
         if future is not None:
             try:
                 outcome = future.result()
-            except Exception:
-                # pool-level failure only: _compare_task catches every
-                # per-file exception itself
+            except BrokenProcessPool as exc:
+                # the pool is dead: this pair and every later one is redone
+                self._note_failure(exc)
                 self.close()
+            except Exception as exc:
+                # this pair's future failed, the pool is fine (_compare_task
+                # catches every per-file exception itself, so this is a pool
+                # fault such as a result that cannot be pickled)
+                self._note_failure(exc)
             else:
                 if outcome != _RETRY_IN_PROCESS:
                     return outcome
-            self.fallbacks += 1
+        if rel in self._pooled:
+            self.redone += 1
         # in-process: a failure here reaches the caller's per-file handler
         return compare_file(self._args[0], self._args[1], rel, self._rules)
+
+    def outcome(self):
+        return PoolOutcome(self.workers, self.redone, self.failure)
 
     def close(self):
         """Drop what has not started and wait for what has."""
@@ -425,7 +486,7 @@ def _link_moves(results, old_root, new_root, user_rules=(), cache=None):
 
 
 def scan(old_root, new_root, progress=None, exclude=(), include=(), fold=(),
-         user_rules=(), workers=None):
+         user_rules=(), workers=1, diagnostics=None):
     """Compare two trees. Returns {rel_path: result} sorted by path.
     result: {status, hunks, renames, notes, binary[, ifaces]}.
     status 'error' = the path could not be listed or compared (see notes).
@@ -436,10 +497,17 @@ def scan(old_root, new_root, progress=None, exclude=(), include=(), fold=(),
     come back as 'identical' (see fold_status).
     user_rules: extra noise patterns from a --rules file, applied on top of the
     built-in ones (see compare_tool.userrules).
-    workers: processes that compare file pairs; None picks min(CPUs, 8), capped
-    by COMPARE_TOOL_SCAN_WORKERS (see configured_workers; a bad value raises
-    ValueError); 1 (or fewer than PARALLEL_MIN_PAIRS pairs) compares in this
-    process. The results are the same either way, in the same sorted order."""
+    workers: processes that compare file pairs. The default, 1, compares in
+    this process, and so does any scan of fewer than PARALLEL_MIN_PAIRS pairs.
+    A caller that wants the machine passes configured_workers() (the CLI and
+    the viewer do; it honours COMPARE_TOOL_SCAN_WORKERS and raises ValueError
+    for a bad value). Worker processes are started with the 'spawn' method, so
+    a script that calls scan(workers=N) must guard its entry point with
+    ``if __name__ == '__main__':`` -- on Windows each worker re-imports the
+    script. The results are the same either way, in the same sorted order.
+    diagnostics: a list that scan appends one PoolOutcome to when it returns
+    (workers used, pairs redone in this process, first failure); a pool that
+    fails never changes the results."""
     cache = {}
     fold = tuple(fold)
     old_errors, new_errors = [], []
@@ -500,6 +568,8 @@ def scan(old_root, new_root, progress=None, exclude=(), include=(), fold=(),
                 progress(idx + 1, len(all_paths), rel)
     finally:
         compare.close()
+    if diagnostics is not None:
+        diagnostics.append(compare.outcome())
     # after every verdict is settled: folding cannot reach 'added'/'deleted',
     # so the candidate set is the same either way, and pairing must never be
     # what decides a verdict

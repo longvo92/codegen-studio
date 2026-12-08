@@ -272,13 +272,15 @@ _HUNK_KIND_ORDER = (
 
 
 def diagnostic_lines(results, arxml_only=False, exclude=(), user_rules=(),
-                     source_kinds=('folder', 'folder')):
+                     source_kinds=('folder', 'folder'), pool=None):
     """Technical terminal trace included by ``--no-report``.
 
     The trace explains the effective compare settings, aggregate hunk
     classifications and one summary line per non-identical path without
     printing source content. It is deliberately derived from the raw scan
-    result so it cannot change a verdict, count or exit code.
+    result so it cannot change a verdict, count or exit code. ``pool`` is the
+    scan's :class:`~compare_tool.scanner.PoolOutcome`, shown as the worker
+    count and the pairs that had to be compared in this process.
     """
     hunk_counts = Counter(
         _hunk_key(h)
@@ -310,6 +312,8 @@ def diagnostic_lines(results, arxml_only=False, exclude=(), user_rules=(),
         '{} binary change(s)'.format(
             len(results), differences, errors, binary_changes),
     ]
+    if pool is not None:
+        lines.append('  Workers: {}, redone in-process: {}'.format(pool.workers, pool.redone))
 
     lines.append('Hunk classification: {} total'.format(sum(hunk_counts.values())))
     if hunk_counts:

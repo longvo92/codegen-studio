@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QThread, QTimer, Signal
 
 from ..consistency import current_tree_check
-from ..scanner import scan
+from ..scanner import configured_workers, scan
 
 _gc_timer = None
 
@@ -53,6 +53,7 @@ class _Worker(QThread):
 class ScanWorker(_Worker):
     progressed = Signal(int, int, str)   # done, total, current rel path
     done = Signal(dict)                  # results
+    pooled = Signal(object)              # scanner.PoolOutcome, just before done
     failed = Signal(str)                 # loud failure -> red banner
 
     def __init__(self, old, new, exclude=(), include=(), user_rules=()):
@@ -69,9 +70,12 @@ class ScanWorker(_Worker):
             # rules to these results, so toggling one never rescans the disk.
             # custom rules are NOT a toggle of this scan -- they change the verdict
             # like the built-in rules do, so they are baked into the scan here.
+            outcome = []
             results = scan(self.old, self.new, progress=self._progress,
                            exclude=self.exclude, include=self.include,
-                           user_rules=self.user_rules)
+                           user_rules=self.user_rules, workers=configured_workers(),
+                           diagnostics=outcome)
+            self.pooled.emit(outcome[0])
             self.done.emit(results)
         except Exception as e:
             # scan is internally fail-safe, but a crash here must still be
