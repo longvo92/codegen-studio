@@ -350,7 +350,7 @@ python -m compare_tool baseline.zip current.zip --report report.html --json resu
 |---|---|
 | 0 | No real changes or enabled consistency failures |
 | 1 | Real changes or enabled consistency rule failures |
-| 2 | Comparison/check incomplete or an input/output error |
+| 2 | Comparison/check incomplete, an input/output error, or a run that was interrupted (Ctrl+C) or crashed (unexpected exception, traceback on stderr) |
 
 Publish the requested files as CI artifacts. Add `--check-consistency` and a policy/config when needed; JSON/SARIF then also carry the CURRENT findings. To compare commits instead of folders, use `--baseline-rev` / `--current-rev`.
 

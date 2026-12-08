@@ -5,6 +5,14 @@ All notable changes to this project are documented here. Versions follow
 
 ## Unreleased
 
+### Fixed
+
+- A terminal compare that is interrupted (Ctrl+C) or crashes with an unexpected exception now exits 2 ("incomplete"), in the frozen exe and under `python -m compare_tool`; before, a crash exited 1 and Ctrl+C exited 1 (frozen exe) or with the interpreter's signal status (`python -m`). Interrupts print `!! interrupted: compare incomplete`; crashes print the traceback. The viewer is unchanged.
+
+### If you script this tool
+
+- An interrupted or crashed run used to exit 1 (the code for "real changes found") or, for Ctrl+C under `python -m compare_tool`, a signal status such as 130. It now always exits 2, so a CI gate no longer mistakes it for a finished compare with changes.
+
 ### Changed
 
 - Large generation compares are faster: file pairs are compared in up to 8 worker processes (a 2,000-file, ~1,500-line-per-file pair with 5% changed went from 31 s to 6 s on a 20-core machine). Results, their order and exit codes are unchanged, compares of fewer than 50 file pairs and pairs larger than 32 MiB stay in one process, and `COMPARE_TOOL_SCAN_WORKERS=1` turns the worker processes off (see `docs/cli.md`).
