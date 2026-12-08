@@ -39,8 +39,12 @@ def raise_on_m3(old_root, new_root, rel, user_rules):
 
 
 def slow_task(old_root, new_root, rel, user_rules):
-    """Every pair takes a long time (an abort must not wait for them)."""
+    """Every pair takes a long time (an abort must not wait for them). It
+    leaves a marker file first, so a test knows a worker is really mid-pair."""
     import time
+    marks = os.environ.get('COMPARE_TOOL_TEST_MARKS')
+    if marks:
+        open(os.path.join(marks, rel.replace('/', '_')), 'w').close()
     time.sleep(float(os.environ.get('COMPARE_TOOL_TEST_SLOW', '4')))
     return _REAL_TASK(old_root, new_root, rel, user_rules)
 

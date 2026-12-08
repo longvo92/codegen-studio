@@ -194,8 +194,15 @@ MAX_WORKERS = 8
 # A pair whose two files together are larger than this is always compared in
 # this process, never in the pool: up to MAX_WORKERS big ARXML or A2L files
 # held in memory at once is what could turn a scan that passes sequentially
-# into a MemoryError.
+# into a MemoryError. It is compared alone, too: no later pair is handed to a
+# worker until it is done (see _PairCompare).
 _POOL_MAX_PAIR_BYTES = 32 * 1024 * 1024
+# The raw bytes (old plus new file) of the pairs handed to workers and not yet
+# returned stay under this. A real-change ARXML compare holds about 15 times
+# its pair size in memory, so the cap is on the input, not on the workers: 8
+# pairs of 32 MiB at once is what used to push an 8 GB machine out of memory.
+# A pair larger than the budget runs alone. Tests patch it.
+_POOL_INFLIGHT_BYTES = 64 * 1024 * 1024
 # What a worker sends back instead of a result when it ran out of memory; the
 # calling process then redoes that pair itself.
 _RETRY_IN_PROCESS = '__retry_in_process__'
@@ -282,6 +289,23 @@ def _describe(exc):
     return '{}: {}'.format(type(exc).__name__, text) if text else type(exc).__name__
 
 
+def _terminate_workers(pool):
+    """Stop the worker processes now. shutdown(wait=True) lets every running
+    task finish, which for an abort or Ctrl+C means waiting for up to MAX_WORKERS
+    pairs. ProcessPoolExecutor.terminate_workers exists from Python 3.14; before
+    that the processes are in a private dict, so this is guarded and a pool
+    without them (a test double) is left to shut down on its own."""
+    terminate = getattr(pool, 'terminate_workers', None)
+    if terminate is not None:
+        terminate()
+        return
+    for process in list((getattr(pool, '_processes', None) or {}).values()):
+        try:
+            process.terminate()
+        except (OSError, ValueError, AttributeError):
+            pass  # already gone, or closed: nothing left to stop
+
+
 class _PairCompare:
     """Compares the files present on both sides, in worker processes when
     there are enough of them. ``result(rel)`` hands back one pair's result.
@@ -292,6 +316,14 @@ class _PairCompare:
     is large (_POOL_MAX_PAIR_BYTES), when its worker ran out of memory, or when
     the pool or that pair's future fails: the answer is the same, never a
     missing or empty one.
+
+    Pairs are handed to the pool lazily, in sorted order, as results are
+    consumed, so that the raw bytes of the pairs in flight stay under
+    _POOL_INFLIGHT_BYTES (a pair larger than that runs alone: it starts only
+    when nothing else is in flight). A pair too large for any worker is a
+    barrier: nothing after it is submitted until the calling process has
+    compared it, so it never overlaps worker memory. The sizes are read when a
+    pair is about to be submitted, not in an up-front pass.
 
     Two failures are kept apart. The pool is dead (it could not start, a
     worker died, an initializer crashed: BrokenProcessPool) and every pair not
@@ -305,70 +337,130 @@ class _PairCompare:
     def __init__(self, old_root, new_root, pairs, user_rules, workers):
         self._args = (old_root, new_root)
         self._rules = user_rules
+        self._pairs = pairs
+        self._pos = 0               # the next pair to hand to a worker
+        self._sized = None          # (position, bytes) of the pair at _pos
         self._pool = None
-        self._futures = {}
-        self._pooled = frozenset()   # the pairs that were meant for a worker
+        self._dead = False          # the pool failed: everything left runs here
+        self._futures = {}          # rel -> (future, bytes) in flight
+        self._inflight = 0
         self.workers = 1
         self.redone = 0
         self.failure = None
         if workers > 1 and len(pairs) >= PARALLEL_MIN_PAIRS:
             self.workers = workers
-            eligible = []
-            for rel in pairs:
-                size = _pair_bytes(old_root, new_root, rel)
-                if size is not None and size <= _POOL_MAX_PAIR_BYTES:
-                    eligible.append(rel)
-            self._pooled = frozenset(eligible)
             try:
                 self._pool = ProcessPoolExecutor(
                     max_workers=workers, mp_context=multiprocessing.get_context('spawn'),
                     initializer=_worker_init)
-                for rel in eligible:
-                    self._futures[rel] = self._pool.submit(
-                        _compare_task, old_root, new_root, rel, user_rules)
+                self._fill()
             except BaseException as exc:
-                self.close()
                 if not isinstance(exc, Exception):
-                    raise  # Ctrl+C while submitting: stop, with no pool left
-                self._note_failure(exc)  # every pooled pair is now redone here
+                    self.close(abort=True)
+                    raise  # Ctrl+C while starting: stop, with no pool left
+                self._pool_failed(exc)
 
     def _note_failure(self, exc):
         if self.failure is None:
             self.failure = _describe(exc)
 
+    def _pool_failed(self, exc):
+        """The pool cannot be used: remember why, and compare every pair that
+        was meant for a worker and has not been returned here."""
+        self._note_failure(exc)
+        self._dead = True
+        self.close(abort=True)
+
+    def _pair_size(self):
+        """Bytes of the pair at the submission position, read once per position."""
+        if self._sized is None or self._sized[0] != self._pos:
+            self._sized = (self._pos, _pair_bytes(*self._args, self._pairs[self._pos]))
+        return self._sized[1]
+
+    def _fill(self):
+        """Hand pairs to the pool, in order, while they fit the budget."""
+        while self._pos < len(self._pairs):
+            size = self._pair_size()
+            if size is None:
+                self._pos += 1   # unreadable: compared here, which reports why
+                continue
+            if size > _POOL_MAX_PAIR_BYTES:
+                return           # compared here, alone: a barrier until result() passes it
+            if self._inflight and self._inflight + size > _POOL_INFLIGHT_BYTES:
+                return           # wait for results to free memory
+            rel = self._pairs[self._pos]
+            self._futures[rel] = (self._pool.submit(
+                _compare_task, self._args[0], self._args[1], rel, self._rules), size)
+            self._inflight += size
+            self._pos += 1
+
+    def _top_up(self):
+        if self._pool is None:
+            return
+        try:
+            self._fill()
+        except Exception as exc:  # the pool refuses work: it is dead
+            self._pool_failed(exc)
+
+    def _poolable(self, rel):
+        """Whether this pair would have gone to a worker (readable, not too
+        large), for counting what a dead pool made us redo."""
+        size = _pair_bytes(self._args[0], self._args[1], rel)
+        return size is not None and size <= _POOL_MAX_PAIR_BYTES
+
     def result(self, rel):
-        future = self._futures.pop(rel, None)
-        if future is not None:
+        self._top_up()
+        redo = False
+        entry = self._futures.pop(rel, None)
+        if entry is not None:
+            future, size = entry
+            self._inflight -= size
             try:
                 outcome = future.result()
             except BrokenProcessPool as exc:
                 # the pool is dead: this pair and every later one is redone
-                self._note_failure(exc)
-                self.close()
+                self._pool_failed(exc)
+                redo = True
             except Exception as exc:
                 # this pair's future failed, the pool is fine (_compare_task
                 # catches every per-file exception itself, so this is a pool
                 # fault such as a result that cannot be pickled)
                 self._note_failure(exc)
+                redo = True
             else:
                 if outcome != _RETRY_IN_PROCESS:
+                    self._top_up()
                     return outcome
-        if rel in self._pooled:
+                redo = True  # the worker ran out of memory: not a pool failure
+        elif self._dead:
+            redo = self._poolable(rel)  # the pool failed before this pair was submitted
+        elif (self._pool is not None and self._pos < len(self._pairs)
+              and self._pairs[self._pos] == rel):
+            self._pos += 1   # a pair too large for a worker: passed the barrier
+        if redo:
             self.redone += 1
         # in-process: a failure here reaches the caller's per-file handler
-        return compare_file(self._args[0], self._args[1], rel, self._rules)
+        outcome = compare_file(self._args[0], self._args[1], rel, self._rules)
+        self._top_up()
+        return outcome
 
     def outcome(self):
         return PoolOutcome(self.workers, self.redone, self.failure)
 
-    def close(self):
-        """Drop what has not started and wait for what has."""
+    def close(self, abort=False):
+        """Drop what has not started. A finished scan waits for the pool; an
+        abort (Ctrl+C, a progress callback that stops the scan, a failed pool)
+        terminates the workers instead of waiting for the pairs they run."""
         pool, self._pool = self._pool, None
         futures, self._futures = self._futures, {}
-        if pool is not None:
-            for future in futures.values():
-                future.cancel()
-            pool.shutdown(wait=True)
+        self._inflight = 0
+        if pool is None:
+            return
+        for future, _size in futures.values():
+            future.cancel()
+        if abort:
+            _terminate_workers(pool)
+        pool.shutdown(wait=True)
 
 
 def _single_info(root, rel, is_added, cache=None):
@@ -539,6 +631,7 @@ def scan(old_root, new_root, progress=None, exclude=(), include=(), fold=(),
                        and not _matches(p, exclude))
     pairs = [rel for rel in all_paths if rel in old_files and rel in new_files]
     compare = _PairCompare(old_root, new_root, pairs, user_rules, workers)
+    completed = False
     try:
         for idx, rel in enumerate(all_paths):
             try:
@@ -570,8 +663,10 @@ def scan(old_root, new_root, progress=None, exclude=(), include=(), fold=(),
                 fold_status(results[rel], fold)
             if progress:
                 progress(idx + 1, len(all_paths), rel)
+        completed = True
     finally:
-        compare.close()
+        # an aborted scan stops its workers instead of waiting for them
+        compare.close(abort=not completed)
     if diagnostics is not None:
         diagnostics.append(compare.outcome())
     # after every verdict is settled: folding cannot reach 'added'/'deleted',
