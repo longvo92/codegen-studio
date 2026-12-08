@@ -56,6 +56,23 @@ class TestInterruptedAndCrashedRuns(_TreeCase):
         self.assertIn('RuntimeError: boom', err)
         self.assertIn('!! crashed: compare incomplete', err)
 
+    def test_an_interrupted_zip_compare_removes_its_scratch_folder(self):
+        import zipfile
+        zips = []
+        for name, value in (('old.zip', 1), ('new.zip', 2)):
+            path = self.root / name
+            with zipfile.ZipFile(str(path), 'w') as zf:
+                zf.writestr('gen/a.c', 'int a = {};\n'.format(value))
+            zips.append(str(path))
+        made = self.root / 'extract_here'
+        made.mkdir()
+        with mock.patch.object(main_module.tempfile, 'mkdtemp', return_value=str(made)):
+            with mock.patch.object(main_module, 'scan', side_effect=KeyboardInterrupt):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = main(zips + ['--no-report'])
+        self.assertEqual(code, 2)
+        self.assertFalse(made.exists(), 'zip extraction temp dir was left behind')
+
     def test_the_same_holds_for_the_current_tree_check(self):
         with mock.patch.object(main_module.consistency, 'current_tree_check',
                                side_effect=KeyboardInterrupt):

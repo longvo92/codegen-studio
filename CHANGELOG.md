@@ -7,11 +7,11 @@ All notable changes to this project are documented here. Versions follow
 
 ### Fixed
 
-- A terminal compare that is interrupted (Ctrl+C) or crashes with an unexpected exception now exits 2 ("incomplete") instead of 1, in the frozen exe and under `python -m compare_tool`. Interrupts print `!! interrupted: compare incomplete`; crashes print the traceback. The viewer is unchanged.
+- A terminal compare that is interrupted (Ctrl+C) or crashes with an unexpected exception now exits 2 ("incomplete"), in the frozen exe and under `python -m compare_tool`; before, a crash exited 1 and Ctrl+C exited 1 (frozen exe) or with the interpreter's signal status (`python -m`). Interrupts print `!! interrupted: compare incomplete`; crashes print the traceback. The viewer is unchanged.
 
 ### If you script this tool
 
-- An interrupted or crashed run used to exit 1, the code for "real changes found". It now exits 2, so a CI gate no longer mistakes it for a finished compare with changes.
+- An interrupted or crashed run used to exit 1 (the code for "real changes found") or, for Ctrl+C under `python -m compare_tool`, a signal status such as 130. It now always exits 2, so a CI gate no longer mistakes it for a finished compare with changes.
 
 ### Changed
 
