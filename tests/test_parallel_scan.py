@@ -5,18 +5,26 @@ broken pool never turns into a missing or empty answer."""
 
 import contextlib
 import io
+import multiprocessing
 import os
 import signal
+import subprocess
+import sys
 import tempfile
+import textwrap
 import threading
+import types
 import unittest
 from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from unittest import mock
 
+import fault_pool
 from compare_tool import scanner
 
+ROOT = Path(__file__).resolve().parent.parent
+TESTS = Path(__file__).resolve().parent
 DEMO = Path(__file__).resolve().parent / 'fixtures' / 'demo'
 
 
@@ -215,13 +223,8 @@ class PoolBehaviourTests(unittest.TestCase):
         self.assertEqual(results, expected)
         self.assertEqual(parent_calls.call_count, 0,
                          'a pooled pair was compared in the calling process')
-        self.assertEqual([c.fallbacks for c in _Recorder.instances], [0])
-
-    def test_a_pool_that_always_falls_back_is_counted(self):
-        with mock.patch.object(scanner, 'ProcessPoolExecutor', _FailingPool), \
-                mock.patch.object(scanner, '_PairCompare', _Recorder):
-            self.scan(workers=2)
-        self.assertGreaterEqual(_Recorder.instances[0].fallbacks, 1)
+        self.assertEqual([c.outcome() for c in _Recorder.instances],
+                         [scanner.PoolOutcome(2, 0, None)])
 
     # -- memory --------------------------------------------------------------
 
@@ -242,7 +245,8 @@ class PoolBehaviourTests(unittest.TestCase):
             results = self.scan(workers=2)
         self.assertEqual(results, expected)
         self.assertEqual(results['m0.c']['status'], 'real-change')
-        self.assertEqual(_Recorder.instances[0].fallbacks, 1)
+        # a worker out of memory is a retry, not a pool failure
+        self.assertEqual(_Recorder.instances[0].outcome(), scanner.PoolOutcome(2, 1, None))
         # the rest of the pool kept working
         self.assertIn('m1.c', _InlinePool.instances[0].submitted)
 
@@ -279,7 +283,7 @@ class PoolBehaviourTests(unittest.TestCase):
             os.environ.pop(scanner.SCAN_WORKERS_ENV, None)
         else:
             os.environ[scanner.SCAN_WORKERS_ENV] = value
-        with mock.patch.object(scanner.os, 'cpu_count', return_value=cpus):
+        with mock.patch.object(scanner, '_available_cpus', return_value=cpus):
             return scanner.configured_workers()
 
     def test_unset_means_min_of_cpus_and_eight(self):
@@ -300,18 +304,67 @@ class PoolBehaviourTests(unittest.TestCase):
                 self.workers(value)
             self.assertIn(scanner.SCAN_WORKERS_ENV, str(ctx.exception))
 
-    def test_scan_obeys_the_variable_but_an_explicit_count_wins(self):
+    def test_scan_defaults_to_one_process_whatever_the_variable_says(self):
+        # a library caller opts in to workers; the variable only feeds
+        # configured_workers(), which the CLI and the viewer pass explicitly
+        os.environ[scanner.SCAN_WORKERS_ENV] = '4'
+        with mock.patch.object(scanner, 'ProcessPoolExecutor',
+                               side_effect=AssertionError('the default is one process')):
+            self.assertEqual(len(self.scan()), 10)
+        os.environ[scanner.SCAN_WORKERS_ENV] = 'many'
+        self.assertEqual(len(self.scan()), 10)  # not even read
+        with self.assertRaises(ValueError):
+            scanner.configured_workers()
+
+    def test_scan_refuses_a_worker_count_that_is_not_a_positive_whole_number(self):
+        # workers=None used to mean "configured"; it is an error now, not a
+        # silent one-process run, so a caller that meant to opt in notices
+        for value in (None, 0, -1, 2.0, '2', True):
+            with self.subTest(value=value), self.assertRaises(ValueError) as ctx:
+                self.scan(workers=value)
+            self.assertIn('configured_workers()', str(ctx.exception))
+
+    def test_an_explicit_count_starts_the_pool(self):
         os.environ[scanner.SCAN_WORKERS_ENV] = '1'
         with mock.patch.object(scanner, 'ProcessPoolExecutor', _InlinePool):
-            self.scan()
+            self.scan(workers=scanner.configured_workers())
             self.assertEqual(_InlinePool.instances, [])
             self.scan(workers=2)
             self.assertEqual(len(_InlinePool.instances), 1)
 
-    def test_scan_with_an_invalid_variable_raises(self):
-        os.environ[scanner.SCAN_WORKERS_ENV] = 'many'
-        with self.assertRaises(ValueError):
-            self.scan()
+    # -- the CPU count -------------------------------------------------------
+
+    def cpus(self, process=None, affinity=None, count=16):
+        """(_available_cpus(), configured_workers()) with a stand-in os: None
+        leaves a call out, as an older Python or Windows does."""
+        fake = types.SimpleNamespace(cpu_count=lambda: count, environ=os.environ)
+        if process is not None:
+            fake.process_cpu_count = process if callable(process) else (lambda: process)
+        if affinity is not None:
+            fake.sched_getaffinity = affinity if callable(affinity) else (lambda pid: affinity)
+        with mock.patch.object(scanner, 'os', fake):
+            return scanner._available_cpus(), scanner.configured_workers()
+
+    def test_the_cpu_count_prefers_process_cpu_count(self):
+        self.assertEqual(self.cpus(process=3, affinity={0, 1, 2, 3, 4}), (3, 3))
+
+    def test_without_process_cpu_count_the_affinity_mask_counts(self):
+        self.assertEqual(self.cpus(affinity={0, 1}), (2, 2))
+
+    def test_without_either_the_machine_cpu_count_is_used_and_capped(self):
+        self.assertEqual(self.cpus(count=4), (4, 4))
+        self.assertEqual(self.cpus(count=64), (64, 8))
+
+    def test_an_unknown_or_unreadable_count_falls_back(self):
+        self.assertEqual(self.cpus(process=lambda: None, count=6), (6, 6))
+
+        def unreadable(pid):
+            raise OSError('no affinity')
+
+        self.assertEqual(self.cpus(affinity=unreadable, count=5), (5, 5))
+
+    def test_the_real_cpu_count_is_at_least_one(self):
+        self.assertGreaterEqual(scanner._available_cpus(), 1)
 
     def test_the_cli_exits_2_for_an_invalid_variable(self):
         from compare_tool.main import main
@@ -336,6 +389,14 @@ class PoolBehaviourTests(unittest.TestCase):
             self.scan(workers=2)
         self.assertIs(_InlinePool.instances[0].kwargs['initializer'], scanner._worker_init)
 
+    def test_the_pool_starts_its_workers_with_spawn_on_every_platform(self):
+        # not fork: a forked worker of a Qt viewer inherits a multi-threaded
+        # process, and Linux then runs a different path than Windows does
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _InlinePool):
+            self.scan(workers=2)
+        context = _InlinePool.instances[0].kwargs['mp_context']
+        self.assertEqual(context.get_start_method(), 'spawn')
+
     def test_ctrl_c_while_submitting_shuts_the_pool_down(self):
         class Interrupting(_InlinePool):
             def submit(self, fn, *args):
@@ -345,6 +406,336 @@ class PoolBehaviourTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 self.scan(workers=2)
         self.assertTrue(Interrupting.instances[0].shut_down)
+
+
+class _PoolFaultPool(_InlinePool):
+    """An inline pool whose future for one pair fails with a chosen error."""
+
+    fail = {}
+
+    def submit(self, fn, *args):
+        rel = args[2]
+        if rel in self.fail:
+            self.submitted.append(rel)
+            future = Future()
+            future.set_exception(self.fail[rel])
+            return future
+        return super().submit(fn, *args)
+
+
+class PoolDiagnosticsTests(unittest.TestCase):
+    """A pool that breaks never changes a result, and never hides: scan()
+    reports the workers it used, the pairs it redid here and the first
+    failure."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        _tree(self.root)
+        patcher = mock.patch.object(scanner, 'PARALLEL_MIN_PAIRS', 1)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        _InlinePool.instances = []
+        _PoolFaultPool.fail = {}
+        self.expected = self.scan(workers=1)
+
+    def scan(self, **kwargs):
+        return scanner.scan(self.root / 'old', self.root / 'new', **kwargs)
+
+    def diagnose(self, **kwargs):
+        diagnostics = []
+        results = self.scan(diagnostics=diagnostics, **kwargs)
+        self.assertEqual(len(diagnostics), 1)
+        return results, diagnostics[0]
+
+    def test_a_healthy_pool_reports_its_workers_and_nothing_redone(self):
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _InlinePool):
+            results, outcome = self.diagnose(workers=3)
+        self.assertEqual(results, self.expected)
+        self.assertEqual(outcome, scanner.PoolOutcome(3, 0, None))
+
+    def test_one_process_and_small_scans_report_one_worker(self):
+        self.assertEqual(self.diagnose(workers=1)[1], scanner.PoolOutcome(1, 0, None))
+        with mock.patch.object(scanner, 'PARALLEL_MIN_PAIRS', 50):
+            self.assertEqual(self.diagnose(workers=4)[1], scanner.PoolOutcome(1, 0, None))
+
+    def test_a_dead_pool_counts_every_pair_it_redoes(self):
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _FailingPool):
+            results, outcome = self.diagnose(workers=2)
+        self.assertEqual(results, self.expected)
+        self.assertEqual(outcome.workers, 2)
+        self.assertEqual(outcome.redone, 8)  # all 8 pairs that were meant for a worker
+        self.assertEqual(outcome.failure, 'BrokenProcessPool: worker died')
+
+    def test_a_pool_that_cannot_start_counts_every_pair(self):
+        with mock.patch.object(scanner, 'ProcessPoolExecutor',
+                               side_effect=OSError('no processes')):
+            results, outcome = self.diagnose(workers=2)
+        self.assertEqual(results, self.expected)
+        self.assertEqual(outcome, scanner.PoolOutcome(2, 8, 'OSError: no processes'))
+
+    def test_a_pool_that_dies_while_submitting_counts_the_unsubmitted_pairs_too(self):
+        class DiesOnThird(_InlinePool):
+            def submit(self, fn, *args):
+                if len(self.submitted) == 2:
+                    raise RuntimeError('cannot schedule new futures')
+                return super().submit(fn, *args)
+
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', DiesOnThird):
+            results, outcome = self.diagnose(workers=2)
+        self.assertEqual(results, self.expected)
+        self.assertEqual(outcome, scanner.PoolOutcome(2, 8, 'RuntimeError: cannot schedule new futures'))
+
+    def test_one_failed_future_redoes_that_pair_and_keeps_the_pool(self):
+        _PoolFaultPool.fail = {'m3.c': ValueError('cannot pickle the result')}
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _PoolFaultPool):
+            results, outcome = self.diagnose(workers=2)
+        self.assertEqual(results, self.expected)
+        self.assertEqual(outcome, scanner.PoolOutcome(
+            2, 1, 'ValueError: cannot pickle the result'))
+        pool = _InlinePool.instances[0]
+        self.assertEqual(sorted(pool.submitted), ['m{}.c'.format(i) for i in range(8)])
+
+    def test_only_the_first_failure_is_kept_and_it_is_one_line(self):
+        _PoolFaultPool.fail = {'m1.c': ValueError('first\nline two'),
+                               'm5.c': KeyError('second')}
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _PoolFaultPool):
+            _, outcome = self.diagnose(workers=2)
+        self.assertEqual(outcome.redone, 2)
+        self.assertEqual(outcome.failure, 'ValueError: first line two')
+
+    def test_a_failure_without_a_message_is_just_its_type(self):
+        _PoolFaultPool.fail = {'m2.c': OSError()}
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _PoolFaultPool):
+            self.assertEqual(self.diagnose(workers=2)[1].failure, 'OSError')
+
+    def test_a_pair_too_large_for_the_pool_is_not_counted_as_redone(self):
+        (self.root / 'new' / 'm3.c').write_text('int big;\n' * 2000)
+        expected = self.scan(workers=1)
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _FailingPool), \
+                mock.patch.object(scanner, '_POOL_MAX_PAIR_BYTES', 5000):
+            results, outcome = self.diagnose(workers=2)
+        self.assertEqual(results, expected)
+        self.assertEqual(outcome.redone, 7)
+
+
+def _wait_for_children():
+    """multiprocessing.active_children() reaps finished workers; give a slow
+    machine a moment to let a terminated one exit."""
+    import time
+    deadline = time.time() + 10
+    while multiprocessing.active_children() and time.time() < deadline:
+        time.sleep(0.05)
+    return multiprocessing.active_children()
+
+
+class RealSpawnPoolFaultTests(unittest.TestCase):
+    """Real spawn workers that fail in the child. The faults live in
+    ``tests/fault_pool.py``, an importable module the child loads by name."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        _tree(self.root)
+        patcher = mock.patch.object(scanner, 'PARALLEL_MIN_PAIRS', 1)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.expected = self.scan(workers=1)
+
+    def scan(self, **kwargs):
+        return scanner.scan(self.root / 'old', self.root / 'new', **kwargs)
+
+    def faulted(self, **patches):
+        diagnostics = []
+        with mock.patch.dict(scanner.__dict__, patches):
+            results = self.scan(workers=2, diagnostics=diagnostics)
+        self.assertEqual(_wait_for_children(), [], 'a worker process was left running')
+        return results, diagnostics[0]
+
+    def test_a_pool_whose_workers_all_die_redoes_every_pair(self):
+        results, outcome = self.faulted(_compare_task=fault_pool.exit_task)
+        self.assertEqual(results, self.expected)
+        self.assertEqual(outcome.workers, 2)
+        self.assertEqual(outcome.redone, 8)  # the pooled pairs: all 8 common ones
+        self.assertTrue(outcome.failure.startswith('BrokenProcessPool'), outcome.failure)
+
+    def test_a_worker_that_dies_part_way_redoes_what_it_had_not_returned(self):
+        results, outcome = self.faulted(_compare_task=fault_pool.exit_on_m4)
+        self.assertEqual(results, self.expected)
+        self.assertTrue(1 <= outcome.redone <= 8, outcome)
+        self.assertTrue(outcome.failure.startswith('BrokenProcessPool'), outcome.failure)
+
+    def test_an_initializer_that_crashes_redoes_every_pair(self):
+        results, outcome = self.faulted(_worker_init=fault_pool.init_raises)
+        self.assertEqual(results, self.expected)
+        self.assertEqual(outcome.redone, 8)
+        self.assertTrue(outcome.failure.startswith('BrokenProcessPool'), outcome.failure)
+
+    def test_a_pair_that_fails_in_its_worker_redoes_that_pair_only(self):
+        results, outcome = self.faulted(_compare_task=fault_pool.raise_on_m3)
+        self.assertEqual(results, self.expected)
+        self.assertEqual(outcome.redone, 1)
+        self.assertEqual(outcome.failure, 'ValueError: injected per-pair failure')
+
+    def test_a_healthy_real_pool_redoes_nothing(self):
+        results, outcome = self.faulted()
+        self.assertEqual(results, self.expected)
+        self.assertEqual(outcome, scanner.PoolOutcome(2, 0, None))
+
+
+class CliPoolReportTests(unittest.TestCase):
+    """The terminal run says so when its worker processes failed."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        _tree(self.root)
+        for name, value in (('PARALLEL_MIN_PAIRS', 1),):
+            patcher = mock.patch.object(scanner, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        env = mock.patch.dict(os.environ, {scanner.SCAN_WORKERS_ENV: '2'})
+        env.start()
+        self.addCleanup(env.stop)
+        cpus = mock.patch.object(scanner, '_available_cpus', return_value=8)
+        cpus.start()
+        self.addCleanup(cpus.stop)
+        _InlinePool.instances = []
+
+    def run_cli(self, *flags):
+        from compare_tool.main import main
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([str(self.root / 'old'), str(self.root / 'new'), '--no-report', *flags])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_dead_pool_prints_a_warning_and_keeps_the_exit_code(self):
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _FailingPool):
+            code, out, err = self.run_cli()
+        self.assertEqual(code, 1)  # the changes are found; the pool is only slower
+        self.assertIn('warning: worker processes failed (BrokenProcessPool: worker died); '
+                      '8 pairs compared in one process', err)
+        self.assertIn('  Workers: 2, redone in-process: 8', out)
+
+    def test_the_warning_also_appears_in_report_mode(self):
+        report = self.root / 'r.html'
+        from compare_tool.main import main
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _FailingPool), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([str(self.root / 'old'), str(self.root / 'new'), '--report', str(report)])
+        self.assertEqual(code, 1)
+        self.assertTrue(report.stat().st_size > 0)
+        self.assertIn('warning: worker processes failed (BrokenProcessPool: worker died); '
+                      '8 pairs compared in one process', err.getvalue())
+        self.assertNotIn('Workers:', out.getvalue())  # only --no-report prints diagnostics
+
+    def test_the_warning_survives_a_report_that_cannot_be_written(self):
+        from compare_tool.main import main
+        out, err = io.StringIO(), io.StringIO()
+        missing = self.root / 'no-such-folder' / 'r.html'
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _FailingPool), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([str(self.root / 'old'), str(self.root / 'new'), '--report', str(missing)])
+        self.assertEqual(code, 2)  # no record was left: incomplete, as before the pool existed
+        self.assertIn('REPORT NOT WRITTEN', err.getvalue())
+        self.assertIn('warning: worker processes failed (BrokenProcessPool', err.getvalue())
+
+    def test_one_redone_pair_reads_in_the_singular(self):
+        _PoolFaultPool.fail = {'m3.c': ValueError('bad')}
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _PoolFaultPool):
+            _, _, err = self.run_cli()
+        self.assertIn('warning: worker processes failed (ValueError: bad); '
+                      '1 pair compared in one process', err)
+
+    def test_a_healthy_pool_prints_no_warning_but_the_diagnostics_line(self):
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _InlinePool):
+            code, out, err = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertNotIn('warning', err)
+        self.assertIn('  Workers: 2, redone in-process: 0', out)
+
+    def test_one_worker_says_so(self):
+        os.environ[scanner.SCAN_WORKERS_ENV] = '1'
+        _, out, err = self.run_cli()
+        self.assertIn('  Workers: 1, redone in-process: 0', out)
+        self.assertNotIn('warning', err)
+
+    def test_the_results_and_exit_code_do_not_depend_on_the_pool(self):
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _FailingPool):
+            broken = self.run_cli()
+        os.environ[scanner.SCAN_WORKERS_ENV] = '1'
+        single = self.run_cli()
+
+        def summary(text):
+            return [line for line in text.splitlines()
+                    if not line.startswith('  Workers:') and not line.startswith('Runtime')]
+
+        self.assertEqual(broken[0], single[0])
+        self.assertEqual(summary(broken[1]), summary(single[1]))
+
+
+class CliPoolProcessTests(unittest.TestCase):
+    """The real ``python -m compare_tool`` process with real workers that die."""
+
+    def test_the_stderr_warning_under_an_injected_pool_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _tree(root)
+            env = dict(os.environ)
+            env['PYTHONPATH'] = os.pathsep.join([str(ROOT), str(TESTS)])
+            env['COMPARE_TOOL_TEST_FAULT'] = 'pool-exit'
+            env[scanner.SCAN_WORKERS_ENV] = '2'
+            proc = subprocess.run(
+                [sys.executable, '-c', 'import fault_inject; fault_inject.run_module_with_fault()',
+                 str(root / 'old'), str(root / 'new'), '--no-report'],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                universal_newlines=True, cwd=tmp, timeout=300)
+        if 'Workers: 1,' in proc.stdout:
+            self.skipTest('this machine allows one worker, so no pool starts')
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn('warning: worker processes failed (BrokenProcessPool', proc.stderr)
+        self.assertIn('8 pairs compared in one process', proc.stderr)
+        self.assertIn('  Workers: 2, redone in-process: 8', proc.stdout)
+
+
+class LibraryDefaultTests(unittest.TestCase):
+    """A script that calls scan() with default arguments must not be re-run
+    by worker processes (a spawned worker imports the script again)."""
+
+    def test_a_script_without_a_main_guard_runs_once(self):
+        body = textwrap.dedent("""
+            import sys
+            from pathlib import Path
+            from compare_tool import scanner
+
+            root = Path(sys.argv[1])
+            Path(sys.argv[2]).open('a').write('x')   # one mark per run of this script
+            for side in ('old', 'new'):
+                (root / side).mkdir(parents=True, exist_ok=True)
+                for i in range(scanner.PARALLEL_MIN_PAIRS + 10):
+                    (root / side / 'm{}.c'.format(i)).write_text('int a{} = {};\\n'.format(
+                        i, 1 if side == 'old' else 2))
+            results = scanner.scan(root / 'old', root / 'new')
+            print(len(results), sorted({r['status'] for r in results.values()}))
+        """)
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / 'no_guard.py'
+            script.write_text(body, encoding='utf-8')
+            marks = Path(tmp) / 'marks.txt'
+            env = dict(os.environ)
+            env['PYTHONPATH'] = str(ROOT)
+            env.pop(scanner.SCAN_WORKERS_ENV, None)
+            proc = subprocess.run(
+                [sys.executable, str(script), str(Path(tmp) / 'tree'), str(marks)],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                universal_newlines=True, cwd=tmp, timeout=300)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(marks.read_text(), 'x', 'the script body ran more than once')
+            self.assertEqual(proc.stdout.strip(), "60 ['real-change']")
 
 
 if __name__ == '__main__':

@@ -59,13 +59,18 @@ def default_report_name(arxml_only):
 def run_compare(old_root, new_root, out, arxml_only=False, exclude=(),
                 progress=None, theme_name=theme.DEFAULT,
                 old_label=None, new_label=None, max_diff_lines=0, user_rules=(),
-                diagnostics=None):
+                diagnostics=None, workers=1, scan_diagnostics=None):
     """Scan two trees and optionally write the HTML report.
 
     ``out=None`` returns the raw scan without touching any report file.
 
     ``old_label`` / ``new_label`` name the two sides in the report header when
     their folder names do not (``--baseline-name`` / ``--current-name``).
+
+    ``workers`` and ``scan_diagnostics`` go to :func:`scan` (a caller that
+    wants worker processes passes ``scanner.configured_workers()``; the scan's
+    pool outcome is appended to ``scan_diagnostics``). ``diagnostics`` collects
+    the report's render errors.
 
     Returns (results, counts). Raises :class:`ReportWriteError` when a requested
     report could not be written -- that failure must not look like success."""
@@ -83,7 +88,8 @@ def run_compare(old_root, new_root, out, arxml_only=False, exclude=(),
     include = tuple('*' + ext for ext, rs in RULES.items()
                     if rs in ('arxml', 'a2l')) if arxml_only else ()
     results = scan(old_root, new_root, progress=progress, exclude=exclude,
-                   include=include, user_rules=user_rules)
+                   include=include, user_rules=user_rules, workers=workers,
+                   diagnostics=scan_diagnostics)
     counts = summarize(results)
     if out is None:
         return results, counts
@@ -691,6 +697,18 @@ def _resolve_sources(ap, args, zip_temp):
     return old_root, old_zip, new_root, new_zip, kinds
 
 
+def _warn_pool_failure(pool):
+    """Say on stderr when the scan's worker processes failed and the file
+    pairs meant for them were compared in this process instead. The results
+    are complete, so the exit code does not change; the run is only slower."""
+    outcome = pool[0] if pool else None
+    if outcome is not None and outcome.failure:
+        print('warning: worker processes failed ({}); {} compared in one process'
+              .format(outcome.failure,
+                      '1 pair' if outcome.redone == 1 else '{} pairs'.format(outcome.redone)),
+              file=sys.stderr)
+
+
 def _print_report_written(out, args, counts):
     if out is not None and args.arxml_only:
         if counts['real-change'] or counts['added'] or counts['deleted']:
@@ -717,7 +735,7 @@ def _run_terminal(ap, args, zip_temp, user_rules, checker_config):
         args.report = default_report_name(args.arxml_only)
 
     try:
-        scanner.configured_workers()
+        workers = scanner.configured_workers()
     except ValueError as e:
         ap.error(str(e))
 
@@ -745,6 +763,7 @@ def _run_terminal(ap, args, zip_temp, user_rules, checker_config):
             print('  {}/{} {}'.format(done, total, rel))
 
     render_errors = []
+    pool = []
     try:
         results, counts = run_compare(old_root, new_root, out, args.arxml_only,
                                       exclude=args.exclude,
@@ -754,8 +773,10 @@ def _run_terminal(ap, args, zip_temp, user_rules, checker_config):
                                       new_label=args.current_name or new_zip,
                                       max_diff_lines=args.max_diff_lines,
                                       user_rules=user_rules,
-                                      diagnostics=render_errors)
+                                      diagnostics=render_errors,
+                                      workers=workers, scan_diagnostics=pool)
     except ReportWriteError as e:
+        _warn_pool_failure(pool)
         # what WAS scanned still goes to the terminal -- the compare itself may
         # have been fine, it is only the record that is missing
         if e.results is not None:
@@ -769,6 +790,7 @@ def _run_terminal(ap, args, zip_temp, user_rules, checker_config):
         # normal outcome, and a run that produced no report must not be
         # indistinguishable from it
         return 2
+    _warn_pool_failure(pool)
     for line in summary_lines(results, counts, terminal=args.no_report,
                               current_check=current_check):
         print(line)
@@ -776,7 +798,7 @@ def _run_terminal(ap, args, zip_temp, user_rules, checker_config):
         for line in diagnostic_lines(
                 results, arxml_only=args.arxml_only, exclude=args.exclude,
                 user_rules=user_rules,
-                source_kinds=tuple(kinds)):
+                source_kinds=tuple(kinds), pool=pool[0] if pool else None):
             print(line)
     _print_report_written(out, args, counts)
 

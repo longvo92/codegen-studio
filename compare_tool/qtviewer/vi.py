@@ -266,6 +266,8 @@ VI = {
     'Scanning…': 'Đang quét…',
     'Scanning {}/{}: {}': 'Đang quét {}/{}: {}',
     'Scan failed': 'Quét thất bại',
+    'Worker processes failed ({}); {} pair(s) compared in one process':
+        'Các tiến trình worker bị lỗi ({}); {} cặp file được so sánh trong một tiến trình',
     'Compare incomplete — {} not compared': 'So sánh chưa hoàn tất — {} mục NOT compared',
     '‼ SCAN FAILED — no results (treat everything as potentially changed): {}':
         '‼ QUÉT THẤT BẠI — không có kết quả. Các file có thể đã thay đổi: {}',

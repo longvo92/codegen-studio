@@ -109,7 +109,8 @@ python -m compare_tool --check-current current
 
 ### Environment
 
-- `COMPARE_TOOL_SCAN_WORKERS` sets how many worker processes a scan may use (CLI and viewer alike). Large compares (50 or more file pairs) are spread over up to 8 processes; pairs whose two files together exceed 32 MiB are always compared in the main process. `1` keeps the whole scan in one process, for example on a memory-constrained build agent; a larger number is an upper limit. Results, their order and exit codes are the same either way. Any other value is an error: the CLI exits 2 and the viewer shows the message.
+- `COMPARE_TOOL_SCAN_WORKERS` sets how many worker processes a scan may use (CLI and viewer alike). Large compares (50 or more file pairs) are spread over up to 8 processes, never more than the CPUs the process may use; pairs whose two files together exceed 32 MiB are always compared in the main process. `1` keeps the whole scan in one process, for example on a memory-constrained build agent; a larger number is an upper limit. Results, their order and exit codes are the same either way. Any other value is an error: the CLI exits 2 and the viewer shows the message.
+- If the worker processes cannot run (a security product blocks them, a worker is killed), the file pairs meant for them are compared in the main process instead: the results and the exit code are the same, only slower. The CLI then prints `warning: worker processes failed (<cause>); <K> pairs compared in one process` on stderr and the viewer shows the same as a note in its status bar. `--no-report` adds `Workers: <N>, redone in-process: <K>` to its diagnostics; `K` is `0` when every pooled pair ran in a worker.
 
 ## Portable settings
 
@@ -350,7 +351,7 @@ python -m compare_tool baseline.zip current.zip --report report.html --json resu
 |---|---|
 | 0 | No real changes or enabled consistency failures |
 | 1 | Real changes or enabled consistency rule failures |
-| 2 | Comparison/check incomplete, an input/output error, or a run that was interrupted (Ctrl+C) or crashed (unexpected exception, traceback on stderr) |
+| 2 | Comparison/check incomplete, an input/output error, or a run that was interrupted (Ctrl+C) or crashed (unexpected exception, traceback on stderr). Failed worker processes are not an error: see `COMPARE_TOOL_SCAN_WORKERS` |
 
 Publish the requested files as CI artifacts. Add `--check-consistency` and a policy/config when needed; JSON/SARIF then also carry the CURRENT findings. To compare commits instead of folders, use `--baseline-rev` / `--current-rev`.
 

@@ -112,6 +112,7 @@ class MainWindow(AppShell):
         apply_theme(QApplication.instance())
         self._compare_name = None
         self._banner_message = ''
+        self._pool_message = None   # worker processes failed during the last scan
         self._state = ('idle', 'Ready')
         # the folders on disk (a ZIP's or a revision's unpacked copy under
         # _src_temp); what the reviewer named is self._request
@@ -258,6 +259,12 @@ class MainWindow(AppShell):
         self.state_label.setTextFormat(Qt.RichText)
         self.state_label.setStyleSheet('padding:0 8px;')
         self.statusBar().addWidget(self.state_label)
+        # a scan whose worker processes failed is still complete (the pairs were
+        # compared in this process), so this is a note, not the red banner
+        self.pool_label = QLabel()
+        self.pool_label.setTextFormat(Qt.PlainText)
+        self.pool_label.setVisible(False)
+        self.statusBar().addWidget(self.pool_label)
         self.counts_label = QLabel('')
         self.statusBar().addPermanentWidget(self.counts_label)
         self.progress = QProgressBar()
@@ -399,6 +406,8 @@ class MainWindow(AppShell):
                 theme.c('err-bg'), theme.c('err-fg'), theme.c('err-border')))
         self.counts_label.setStyleSheet('color:{}; padding:0 8px;'
                                         .format(theme.c('st-ign')))
+        self.pool_label.setStyleSheet('color:{}; padding:0 8px;'
+                                      .format(theme.c('state-busy')))
 
     @property
     def _config(self):
@@ -513,6 +522,7 @@ class MainWindow(AppShell):
             self._text.retranslate(prefs.language)
             self._update_title()
             self._set_state(*self._state)
+            self._set_pool_message(self._pool_message)
             self.banner.setText(self._text(self._banner_message))
             self._update_counts()
             self.summary.retranslate()
@@ -1233,7 +1243,9 @@ class MainWindow(AppShell):
         # so flipping a category never costs a second walk of the disk
         self.worker = ScanWorker(self.old, self.new, self.exclude, self.include,
                                  self.user_rules)
+        self._set_pool_message(None)
         self.worker.progressed.connect(self._on_progress)
+        self.worker.pooled.connect(self._on_pooled)
         self.worker.done.connect(self._on_done)
         self.worker.failed.connect(self._on_fail)
         self.worker.finished.connect(self._refresh_repair_buttons)
@@ -1253,6 +1265,18 @@ class MainWindow(AppShell):
         self.progress.setValue(done)
         # update the state chip itself, not showMessage, so the dot stays lit
         self._set_state('busy', Message('Scanning {}/{}: {}', done, total, rel))
+
+    def _on_pooled(self, outcome):
+        self._set_pool_message(Message(
+            'Worker processes failed ({}); {} pair(s) compared in one process',
+            outcome.failure, outcome.redone) if outcome.failure else None)
+
+    def _set_pool_message(self, message):
+        self._pool_message = message
+        text = self._text(message) if message else ''
+        self.pool_label.setText(text)
+        self.pool_label.setToolTip(text)
+        self.pool_label.setVisible(bool(message))
 
     def _on_done(self, results):
         self._raw_results = results

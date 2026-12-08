@@ -7,10 +7,15 @@ All notable changes to this project are documented here. Versions follow
 
 ### Fixed
 
+- Worker processes that fail are no longer silent. When a pool cannot start or breaks (a security product blocks it, a worker is killed), the pairs are still compared in the main process with the same results and exit code, but the CLI now prints `warning: worker processes failed (<cause>); <K> pairs compared in one process` on stderr, `--no-report` adds `Workers: <N>, redone in-process: <K>` to its diagnostics, and the viewer shows the same as a status-bar note. One failed pair no longer discards the whole pool.
+- Worker processes start with the `spawn` method on every platform, so the viewer never forks a multi-threaded Qt process on Linux and Linux runs the path Windows does. The default worker count honours the CPU affinity of the process instead of counting every CPU of the machine.
+- The release workflow now runs both artifacts on a 240-pair tree with two workers and fails unless nothing had to be redone in the main process; before, the smoke passed whether or not the workers worked.
 - A terminal compare that is interrupted (Ctrl+C) or crashes with an unexpected exception now exits 2 ("incomplete"), in the frozen exe and under `python -m compare_tool`; before, a crash exited 1 and Ctrl+C exited 1 (frozen exe) or with the interpreter's signal status (`python -m`). Interrupts print `!! interrupted: compare incomplete`; crashes print the traceback. The viewer is unchanged.
 
 ### If you script this tool
 
+- `scanner.scan()` now defaults to `workers=1` (one process). `workers=None` (which meant "configured") is now a `ValueError`. A script that wants worker processes passes `workers=scanner.configured_workers()` and, because workers are started with `spawn`, must guard its entry point with `if __name__ == "__main__":`; without the guard each worker re-runs the script. The command line and the viewer are unchanged.
+- `scan(diagnostics=[])` appends a `PoolOutcome(workers, redone, failure)`. Scripts that parse `--no-report` output see one new line, `Workers: <N>, redone in-process: <K>`, after `Paths:`, and a possible `warning: worker processes failed ...` line on stderr; the exit code is unaffected.
 - An interrupted or crashed run used to exit 1 (the code for "real changes found") or, for Ctrl+C under `python -m compare_tool`, a signal status such as 130. It now always exits 2, so a CI gate no longer mistakes it for a finished compare with changes.
 
 ### Changed

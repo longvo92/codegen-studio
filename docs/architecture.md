@@ -12,7 +12,7 @@ Paths are relative to `compare_tool/`.
 |---|---|
 | `main.py` | Arguments, front-end selection (one function per mode: current-tree check, viewer, terminal compare) and exit codes |
 | `textreport.py` | Terminal text rendering of a scan: summary, per-model Overview, current-tree consistency block and `--no-report` diagnostics; no scanning, writing or exit codes |
-| `scanner.py` | File discovery/comparison (pairs are compared in worker processes from 50 pairs up, results and order unchanged), move pairing and semantic rollups |
+| `scanner.py` | File discovery/comparison (pairs are compared in worker processes from 50 pairs up when the caller passes `workers`; results and order unchanged), move pairing and semantic rollups |
 | `diff_engine.py`, `linediff.py` | Two-pass diff, patience matching, hunk classification and verdicts |
 | `c_rules.py`, `arxml_rules.py`, `a2l_rules.py` | Language noise rules and semantic extraction |
 | `c_syntax.py` | Position-preserving C comment masking, function discovery and shared direct-call inventory |
@@ -145,6 +145,8 @@ The shared `c_source.py` lexical view handles C line splicing before comments/li
 | Model grouping and counts | `report.model_overview` |
 | Function/object captions | `funcname.enclosing` |
 | Color roles | `theme.py` |
+
+`scan(workers=1)` is in-process by default: a caller opts in with `scanner.configured_workers()` (CPUs the process may use, at most 8, capped by `COMPARE_TOOL_SCAN_WORKERS`), as the CLI and the viewer do. Library scripts that opt in need an `if __name__ == "__main__":` guard, because workers are started with the `spawn` method on every platform and each one re-imports the script. `_PairCompare` separates a dead pool (`BrokenProcessPool`, or a failure while starting or feeding it: every pooled pair not yet returned is redone in the calling process) from one failed future (only that pair is redone, the pool stays). `scan(diagnostics=[])` appends one `PoolOutcome(workers, redone, failure)`; the CLI prints `warning: worker processes failed (...)` and `--no-report` prints `Workers: N, redone in-process: K`, the viewer shows a status-bar note, and the release workflow asserts `redone in-process: 0` on `packaging/pool_smoke.py` trees (240 pairs, two workers) for both artifacts. Results, verdicts and exit codes never depend on the pool.
 
 Keep these decisions outside renderers. Viewer scans run in `qtviewer/worker.py` on a `QThread`; Qt-free models remain importable without PySide6. Creating any worker hands cyclic garbage collection to a GUI-thread timer (`worker.gui_thread_gc`): a cycle holding Qt objects must never be freed on a worker thread. Avoid closures over windows in signal connections. Exports use the raw scan.
 
