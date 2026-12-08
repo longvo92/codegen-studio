@@ -868,8 +868,11 @@ class MemoryBudgetTests(unittest.TestCase):
 
         def recording(old_root, new_root, rel, *args, **kwargs):
             pool = _InlinePool.instances[0]
-            pool.events.append(('parent', rel))
-            events.append(('parent', rel, dict(pool.inflight)))
+            # the inline pool runs its tasks through this function too; only a
+            # pair that was never submitted is compared by the calling process
+            if rel not in pool.submitted:
+                pool.events.append(('parent', rel))
+                events.append(('parent', rel, dict(pool.inflight)))
             return real(old_root, new_root, rel, *args, **kwargs)
 
         # 60 KiB for m03 against a 50 KiB worker limit: parent only
@@ -890,6 +893,37 @@ class MemoryBudgetTests(unittest.TestCase):
         self.assertTrue(all(i > compared_at for i in later),
                         'a pair was handed to a worker before the big one was done')
         self.assertEqual(sorted(pool.submitted), ['m{:02d}.c'.format(i) for i in (0, 1, 2, 4, 5, 6)])
+
+    def test_a_pair_a_worker_could_not_finish_for_lack_of_memory_is_redone_alone(self):
+        _sized_tree(self.root, [10] * 8)
+        expected = self.scan(workers=1)
+        real = scanner.compare_file
+        real_wait = scanner.wait_for_futures
+        attempts = []
+        waits = []
+
+        def flaky(old_root, new_root, rel, user_rules=()):
+            if rel == 'm01.c':
+                attempts.append(len(waits))   # how many waits came before this attempt
+                if len(attempts) == 1:
+                    raise MemoryError()       # the worker's attempt
+            return real(old_root, new_root, rel, user_rules)
+
+        def recording_wait(futures, *args, **kwargs):
+            futures = list(futures)
+            waits.append(len(futures))
+            return real_wait(futures, *args, **kwargs)
+
+        diagnostics = []
+        with mock.patch.object(scanner, 'ProcessPoolExecutor', _MeteredPool), \
+                mock.patch.object(scanner, 'compare_file', flaky), \
+                mock.patch.object(scanner, 'wait_for_futures', recording_wait):
+            results = self.scan(workers=4, diagnostics=diagnostics)
+        self.assertEqual(results, expected)
+        self.assertEqual(attempts, [0, 1], 'the parent redid the pair before the others finished')
+        self.assertEqual(len(waits), 1)
+        self.assertGreaterEqual(waits[0], 1, 'no other pair was in flight to wait for')
+        self.assertEqual(diagnostics[0], scanner.PoolOutcome(4, 1, None))
 
     def test_a_pair_whose_size_cannot_be_read_is_left_to_this_process(self):
         _sized_tree(self.root, [10] * 4)

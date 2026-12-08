@@ -8,6 +8,7 @@ import signal
 import xml.etree.ElementTree as ET
 from collections import namedtuple
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import wait as wait_for_futures
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
@@ -294,7 +295,14 @@ def _terminate_workers(pool):
     task finish, which for an abort or Ctrl+C means waiting for up to MAX_WORKERS
     pairs. ProcessPoolExecutor.terminate_workers exists from Python 3.14; before
     that the processes are in a private dict, so this is guarded and a pool
-    without them (a test double) is left to shut down on its own."""
+    without them (a test double) is left to shut down on its own.
+
+    Known risk: a worker killed while it is part-way through sending a large
+    result can leave half a message in the result pipe, and the executor's
+    management thread then waits for the rest (the parent holds the pipe's
+    write end, so it never sees EOF). That makes shutdown hang on Python 3.8 to
+    3.13; the window is the few milliseconds a result takes to cross the pipe.
+    It is the price of not waiting for the pairs the workers are on."""
     terminate = getattr(pool, 'terminate_workers', None)
     if terminate is not None:
         terminate()
@@ -432,6 +440,11 @@ class _PairCompare:
                     self._top_up()
                     return outcome
                 redo = True  # the worker ran out of memory: not a pool failure
+            if redo and self._futures:
+                # memory is the likely reason, and _top_up already gave the
+                # other workers up to the budget: let them finish (their
+                # results stay queued, in order) so this pair runs alone
+                wait_for_futures([future for future, _size in self._futures.values()])
         elif self._dead:
             redo = self._poolable(rel)  # the pool failed before this pair was submitted
         elif (self._pool is not None and self._pos < len(self._pairs)
