@@ -1362,3 +1362,31 @@ class TestReportSearch(unittest.TestCase):
             self.assertNotIn(target, FILTER_JS)
         self.assertEqual(build_report(self.results, DEMO / 'old', DEMO / 'new').count('class="badge'),
                          self.page.count('class="badge'))
+
+
+class TestReportAttributesAreQuoted(unittest.TestCase):
+    """Attribute values are escaped with quotes: the filter tooltip holds a
+    phrase example, and a path or model with a `"` must not break out."""
+
+    def test_filter_tooltip_round_trips(self):
+        from html.parser import HTMLParser
+
+        from compare_tool.report import FILTER_SYNTAX
+        page = build_report(scan(DEMO / 'old', DEMO / 'new'), DEMO / 'old', DEMO / 'new')
+        found = {}
+
+        class P(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if attrs.get('id') == 'flt':
+                    found.update(attrs)
+
+        P().feed(page)
+        self.assertEqual(found.get('title'), FILTER_SYNTAX)
+
+    def test_search_attributes_escape_quotes(self):
+        from compare_tool.report import _file_open, _search_attrs
+        results = {'a"b/x.c': {'status': 'added', 'moved_from': 'o.c'}}
+        attrs = _search_attrs('a"b/x.c', results, {'a"b/x.c': 'M"<x>'})
+        self.assertEqual(attrs, ' data-s="added" data-x="1" data-m="M&quot;&lt;x&gt;"')
+        self.assertIn('data-p="a&quot;b/x.c"', _file_open('f0', 'a"b/x.c', 'added'))

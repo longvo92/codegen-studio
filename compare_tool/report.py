@@ -48,6 +48,12 @@ def _esc(s):
     return html.escape(s, quote=False)
 
 
+def _attr(s):
+    """An attribute value: quotes escaped too, so a path, model or tooltip
+    holding `"` can never end the attribute it sits in."""
+    return html.escape(s, quote=True)
+
+
 def _root_html(tag, root, label=None):
     """A compare root shown by its own folder name, full path on hover.
 
@@ -762,12 +768,12 @@ def _search_attrs(rel, results, models):
     the verdict, `1` when the file was paired across a move, and the model.
     Display only -- the filter hides rows, it never changes what they say."""
     r = results[rel]
-    attrs = ' data-s="{}"'.format(_esc(r['status']))
+    attrs = ' data-s="{}"'.format(_attr(r['status']))
     if r.get('moved_from') or r.get('moved_to'):
         attrs += ' data-x="1"'
     model = models.get(rel) if models else None
     if model:
-        attrs += ' data-m="{}"'.format(_esc(model))
+        attrs += ' data-m="{}"'.format(_attr(model))
     return attrs
 
 
@@ -804,7 +810,7 @@ def _tree_html(results, anchors, models=None):
             # visible even while badges hide detail categories (sec-*)
             out.append('<div class="tf {}" data-p="{}"{}>'
                        '<span class="tmark {}" title="{}">{}</span>{}</div>'
-                       .format(sec.replace('sec-', 'tc-'), _esc(rel),
+                       .format(sec.replace('sec-', 'tc-'), _attr(rel),
                                _search_attrs(rel, results, models), mcls,
                                _STATUS_TITLE[st], mark, name))
 
@@ -985,7 +991,7 @@ def _file_open(anchor, rel, status, extra='', expanded=False, attrs=''):
         extra = ' <span class="hcount">{}</span>'.format(extra)
     return ('<details class="file {}" id="{}" data-p="{}"{}{}><summary>{}'
             ' <span class="tag {}">{}</span>{}</summary><div class="body">'
-            .format(sec, anchor, _esc(rel), attrs, ' open' if expanded else '',
+            .format(sec, anchor, _attr(rel), attrs, ' open' if expanded else '',
                     _esc(rel), tag, label, extra))
 
 
@@ -1268,7 +1274,7 @@ def build_report(results, old_root, new_root, old_label=None,
             opn = ' open' if c['real-change'] or c['error'] else ''
             detail.append('<details class="model" id="{}" data-m="{}"{}>'
                           '<summary>{} <span class="mcounts">{}</span></summary>'
-                          '<div class="mbody">'.format(model_anchors[m], _esc(m),
+                          '<div class="mbody">'.format(model_anchors[m], _attr(m),
                                                        opn, _esc(m), counts_html))
             for rel in drels:
                 detail.append(_safe_file_section(rel, results, old_root, new_root,
@@ -1340,7 +1346,7 @@ def build_report(results, old_root, new_root, old_label=None,
                      '<label class="fltl"><input id="fltl" type="checkbox" onchange="fltq()">'
                      'Search in changed lines</label>'
                      '<span id="fltn"></span><span id="fltp"></span>'
-                     '</div>'.format(_esc(FILTER_SYNTAX)))
+                     '</div>'.format(_attr(FILTER_SYNTAX)))
     parts.extend(detail)
 
     parts.append('<script>'
