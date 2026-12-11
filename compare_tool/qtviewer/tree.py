@@ -104,8 +104,10 @@ TREE_KEYS = frozenset({'status', 'ext', 'path', 'model'})
 
 def node_fields(node, model=''):
     """The search fields of a file node: what `status:`, `ext:`, `path:`,
-    `model:` and a bare word are matched against."""
-    return {'text': node.rel or '', 'path': node.rel or '', 'status': node.status,
+    `model:` and a bare word are matched against. A bare word sees the path
+    and the model, as in the HTML report."""
+    return {'text': (node.rel or '') + '\n' + model, 'path': node.rel or '',
+            'status': node.status,
             'moved': '1' if node.move else '', 'model': model}
 
 

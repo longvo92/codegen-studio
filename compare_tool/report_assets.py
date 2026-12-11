@@ -292,7 +292,7 @@ var SQ_ALIASES={"modified":"real-change","real-change":"real-change",
 var SQ_RESULTS=["FAIL","WARN","UNCHECKED","EXCEPTION","IGNORED","SKIPPED"];
 var SQ_KEYS=["status","ext","path","model","result","type","file"];
 function sqHas(a,v){for(var i=0;i<a.length;i++){if(a[i]===v)return true;}return false;}
-function sqMsg(t,v){return v===undefined?t:t.replace("{}",v);}
+function sqMsg(t,v){return v===undefined?t:t.replace("{}",function(){return v;});}
 function sqTokens(s){
  var out=[],buf="",qs=-1,inq=false,seen=false,i,ch;
  for(i=0;i<s.length;i++){
@@ -301,7 +301,7 @@ function sqTokens(s){
    if(ch==='"'){if(s.charAt(i+1)==='"'){buf+='"';i++;}else{inq=false;}}
    else{buf+=ch;}
   }else if(ch==='"'){inq=true;seen=true;if(qs<0){qs=buf.length;}}
-  else if(/\s/.test(ch)){if(buf||seen){out.push([buf,qs]);}buf="";qs=-1;seen=false;}
+  else if(/[ \t\n\r\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/.test(ch)){if(buf||seen){out.push([buf,qs]);}buf="";qs=-1;seen=false;}
   else{buf+=ch;}
  }
  if(buf||seen){out.push([buf,qs]);}
@@ -450,8 +450,14 @@ FILTER_SYNTAX = '\n'.join((
 # group left with no file. Typing is debounced; "Search in changed lines"
 # reads each file's changed cells once and keeps the text.
 FILTER_JS = r"""
-var FLT_KEYS=["status","ext","path","model"],FLT_T=null,
- FLT_CELLS="td.del,td.add,td.delc,td.addc,td.delm,td.addm,td.mvd,td.mva";
+var FLT_KEYS=["status","ext","path","model"],FLT_T=null,FLT_MIN=2,
+ FLT_CELLS=(function(){
+  // changed cells, but not the noise rows hidden by default (tr.comment,
+  // tr.minor): a hit there would open a file onto nothing visible
+  var c=["del","add","delc","addc","delm","addm","mvd","mva"],o=[],i;
+  for(i=0;i<c.length;i++){o.push("tr:not(.comment):not(.minor)>td."+c[i]);}
+  return o.join(",");
+ })();
 function fltq(){clearTimeout(FLT_T);FLT_T=setTimeout(flt,200);}
 function fltLines(d){
  if(d._sql===undefined){
@@ -475,41 +481,57 @@ function fltUnmark(){
   p.normalize();
  }
 }
-function fltMarkNode(n,terms){
- var s=n.nodeValue,l=s.toLowerCase(),pos=0,best,bl,i,k,frag=null,mk;
+function fltRanges(l,terms){
+ // [start,end) of every hit in one cell's text, earliest and longest first
+ var out=[],pos=0,best,bl,i,k;
  for(;;){
   best=-1;bl=0;
   for(i=0;i<terms.length;i++){
    k=l.indexOf(terms[i],pos);
    if(k>=0&&(best<0||k<best||(k===best&&terms[i].length>bl))){best=k;bl=terms[i].length;}
   }
-  if(best<0){break;}
-  if(!frag){frag=document.createDocumentFragment();}
-  if(best>pos){frag.appendChild(document.createTextNode(s.slice(pos,best)));}
-  mk=document.createElement("mark");mk.className="sq";
-  mk.textContent=s.slice(best,best+bl);frag.appendChild(mk);
-  pos=best+bl;
- }
- if(frag){
-  if(pos<s.length){frag.appendChild(document.createTextNode(s.slice(pos)));}
-  n.parentNode.replaceChild(frag,n);
+  if(best<0){return out;}
+  out.push([best,best+bl]);pos=best+bl;
  }
 }
 function fltMark(d,terms){
- var c=d.querySelectorAll(FLT_CELLS),i,w,nodes,j;
+ // a hit may span syntax and change spans: the ranges come from the whole
+ // cell text, then each text node wraps its own part of them
+ var c=d.querySelectorAll(FLT_CELLS),i,j,k,r,w,nodes,n,off,s,len,frag,a,b,mk,last;
  for(i=0;i<c.length;i++){
+  r=fltRanges(c[i].textContent.toLowerCase(),terms);
+  if(!r.length){continue;}
   w=document.createTreeWalker(c[i],NodeFilter.SHOW_TEXT,null,false);nodes=[];
   while(w.nextNode()){nodes.push(w.currentNode);}
-  for(j=0;j<nodes.length;j++){fltMarkNode(nodes[j],terms);}
+  off=0;
+  for(j=0;j<nodes.length;j++){
+   n=nodes[j];s=n.nodeValue;len=s.length;frag=null;last=0;
+   for(k=0;k<r.length;k++){
+    a=Math.max(r[k][0],off)-off;b=Math.min(r[k][1],off+len)-off;
+    if(a>=b){continue;}
+    if(!frag){frag=document.createDocumentFragment();}
+    if(a>last){frag.appendChild(document.createTextNode(s.slice(last,a)));}
+    mk=document.createElement("mark");mk.className="sq";mk.textContent=s.slice(a,b);
+    frag.appendChild(mk);last=b;
+   }
+   if(frag){
+    if(last<len){frag.appendChild(document.createTextNode(s.slice(last)));}
+    n.parentNode.replaceChild(frag,n);
+   }
+   off+=len;
+  }
  }
 }
 function flt(){
  clearTimeout(FLT_T);
  var box=document.getElementById("flt"),q=sqParse(box?box.value:"",FLT_KEYS),
   lb=document.getElementById("fltl"),lines=!!(lb&&lb.checked),
-  terms=lines?q.textTerms:[],seen={},total=0,shown=0,byPath={},p,k,
+  terms=[],seen={},total=0,shown=0,byPath={},hitModels=[],p,k,
   files=document.querySelectorAll("details.file[data-p]"),
   rows=document.querySelectorAll(".tf[data-p]"),i,d,L,hit,lh,m,n,pr;
+ // a one-letter word still filters, but is too common to open and mark
+ if(lines){for(k=0;k<q.textTerms.length;k++){
+  if(q.textTerms[k].length>=FLT_MIN){terms.push(q.textTerms[k]);}}}
  fltUnmark();
  function count(path,vis){
   if(!seen.hasOwnProperty(path)){seen[path]=false;total++;}
@@ -524,13 +546,14 @@ function flt(){
   if(hit&&terms.length){for(k=0;k<terms.length;k++){if(L.indexOf(terms[k])>=0){lh=true;break;}}}
   if(lh){
    if(!d.open){d.open=true;d._sqo=true;}
-   m=d.closest("details.model");if(m&&!m.open){m.open=true;m._sqo=true;}
+   m=d.closest("details.model");
+   if(m){hitModels.push(m);if(!m.open){m.open=true;m._sqo=true;}}
    fltMark(d,terms);
   }else if(d._sqo){d.open=false;d._sqo=false;}
   count(p,hit);
  }
  document.querySelectorAll("details.model").forEach(function(g){
-  if(g._sqo&&!g.querySelector("mark.sq")){g.open=false;g._sqo=false;}
+  if(g._sqo&&hitModels.indexOf(g)<0){g.open=false;g._sqo=false;}
  });
  for(i=0;i<rows.length;i++){
   p=rows[i].getAttribute("data-p");

@@ -90,5 +90,12 @@
   {"query": "result:fail", "allowed_keys": ["status", "ext", "path", "model"], "fields": {"text": "x", "path": "a.c"}, "expected": true, "problems": ["\"result:\" is not available here"]},
   {"query": "status:added", "allowed_keys": ["result", "type", "file", "path", "ext"], "fields": {"text": "x", "result": "FAIL"}, "expected": true, "problems": ["\"status:\" is not available here"]},
   {"query": "ext:c status:modified -path:test", "fields": {"text": "x", "path": "src/a.c", "status": "real-change"}, "expected": true, "problems": []},
-  {"query": "ext:c status:modified -path:test", "fields": {"text": "x", "path": "test/a.c", "status": "real-change"}, "expected": false, "problems": []}
+  {"query": "ext:c status:modified -path:test", "fields": {"text": "x", "path": "test/a.c", "status": "real-change"}, "expected": false, "problems": []},
+  {"query": "a\ufeffb", "fields": {"text": "b a", "path": "x"}, "expected": true, "problems": []},
+  {"query": "a\u00a0b", "fields": {"text": "b a", "path": "x"}, "expected": true, "problems": []},
+  {"query": "a\u001cb", "fields": {"text": "b a", "path": "x"}, "expected": false, "problems": []},
+  {"query": "a\u0085b", "fields": {"text": "b a", "path": "x"}, "expected": false, "problems": []},
+  {"query": "status:a$'b", "fields": {"text": "x", "path": "x", "status": "added"}, "expected": true, "problems": ["Unknown status \"a$'b\""]},
+  {"query": "foo$&:x", "fields": {"text": "foo$&:x", "path": "x"}, "expected": true, "problems": []},
+  {"query": "x$&y:v", "fields": {"text": "x", "path": "x"}, "expected": false, "problems": []}
 ]

@@ -1342,6 +1342,9 @@ class TestReportSearch(unittest.TestCase):
         self.assertIn('function sqParse(', self.page)
         self.assertIn('function fltMark(', self.page)
         self.assertIn('.tree details.dir', self.page)   # empty folders collapse
+        self.assertIn('tr:not(.comment):not(.minor)>td.', self.page)   # hidden noise rows skipped
+        self.assertIn('FLT_MIN=2', self.page)
+        self.assertIn('hitModels', self.page)
         script = self.page[self.page.index('/*sq:begin*/'):]
         script = script[:script.index('</script>')]
         self.assertNotIn('=>', script)   # ES5 only

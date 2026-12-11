@@ -1421,8 +1421,8 @@ class MainWindow(AppShell):
         query = parse_query(self.filter_edit.text(), allowed_keys=TREE_KEYS)
         counts = None
         if self.results:
-            # the model grouping is only worked out when `model:` asks for it
-            models = file_models(self.results) if 'model' in query.keys_used else None
+            # a word (excluded or not) and `model:` both see the model name
+            models = file_models(self.results) if not query.empty else None
             nodes = filter_nodes(build_nodes(self.results), query,
                                  hide_identical=self._prefs.hide_identical, models=models)
             self._fill_tree(nodes)

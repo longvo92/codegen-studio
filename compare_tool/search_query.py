@@ -41,6 +41,10 @@ ALL_KEYS = frozenset({'status', 'ext', 'path', 'model', 'result', 'type', 'file'
 
 _KEY = re.compile(r'([A-Za-z]+):(?!:)')
 _GLOB_CHARS = ('*', '?')
+# what separates tokens: spelled out, the same set as the report's JS (its
+# `\s`), because str.isspace() and JS `\s` disagree on a few characters
+_SPACE = frozenset(' \t\n\r\f\v\u00a0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff'
+                   + ''.join(chr(c) for c in range(0x2000, 0x200b)))
 
 
 def _tokens(text):
@@ -63,7 +67,7 @@ def _tokens(text):
             in_quote, seen = True, True
             if quote_start is None:
                 quote_start = len(buf)
-        elif ch.isspace():
+        elif ch in _SPACE:
             if buf or seen:
                 out.append((''.join(buf), quote_start))
             buf, quote_start, seen = [], None, False

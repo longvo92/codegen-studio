@@ -206,6 +206,8 @@ class TestFilterQuery(unittest.TestCase):
         models = {'gen/Rte_Swc.h': 'Swc', 'src/ctrl.c': 'Ctrl'}
         self.assertEqual(self._kept('model:swc', models=models), ['gen/Rte_Swc.h'])
         self.assertEqual(self._kept('model:swc'), [])
+        # a bare word matches the model too, as in the HTML report
+        self.assertEqual(self._kept('swc ext:c', models={'src/ctrl.c': 'Swc'}), ['src/ctrl.c'])
 
     def test_bad_token_is_ignored_not_an_empty_tree(self):
         query = parse('status:foo ctrl')
