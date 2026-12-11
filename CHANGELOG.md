@@ -5,6 +5,11 @@ All notable changes to this project are documented here. Versions follow
 
 ## Unreleased
 
+### Added
+
+- One filter syntax for the **Files** tree, the Code Check findings and the HTML report: `"phrases"`, `-exclusion`, `a OR b`, globs such as `*.c`, and the keys `status:` (`modified`, `comment`, `unimportant`, `added`, `deleted`, `identical`, `error`, `moved`), `ext:`, `path:`, `model:` and, in Code Check, `result:`, `type:`, `file:`. A part the box cannot use is shown in red and skipped instead of hiding every row. The Files tree and the report show an "N of M files" count while a filter is active.
+- The HTML report can **Search in changed lines**: words also match each file's changed lines, the matching files open and the hits are marked. Empty folders in the report's folder tree collapse while filtering, as in the viewer.
+
 ### Fixed
 
 - A large compare no longer holds up to 8 big ARXML pairs in memory at once (about 3.7 GB at the 32 MiB cap, against about 0.5 GB in one process, enough to fail a clean run on an 8 GB machine). Pairs are handed to the worker processes as results come in, and the raw input of the pairs being compared at once stays within 64 MiB. A pair over 32 MiB is compared in the main process while the workers wait, and so is a pair a worker could not finish for lack of memory. Results, their order and exit codes are unchanged.

@@ -939,7 +939,7 @@ class TestModelReport(unittest.TestCase):
 
     def test_shared_group_without_details_not_rendered(self):
         # rtwtypes.h is identical -> shared group has no detail section
-        self.assertNotIn('data-m="Shared / other"', self.page)
+        self.assertNotRegex(self.page, r'<details class="model"[^>]*data-m="Shared / other"')
 
     def test_autosar_section_rows(self):
         self.assertIn('+ Ctrl.Out2', self.page)                 # new P-PORT
@@ -1060,7 +1060,7 @@ class TestModelGroupHidesWhenEmpty(unittest.TestCase):
 
     def test_mv_runs_on_load_and_after_every_toggle(self):
         self.assertRegex(self.page, r'function tg\([^)]*\)\{[^}]*mv\(\);\}')
-        self.assertRegex(self.page, r'function flt\(q\)\{.*?mv\(\);\}',)
+        self.assertRegex(self.page, r'(?s)function flt\(\)\{.*?mv\(\);\s*\}')
         self.assertIn('mv();</script>', self.page.replace(_THEME_JS, ''))
 
     def test_the_filter_no_longer_decides_model_visibility_itself(self):
@@ -1292,3 +1292,104 @@ class TestCustomRulesInTheReport(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestReportSearch(unittest.TestCase):
+    """The report's filter: the data it reads, the controls, and that it can
+    only hide rows -- never change a badge, a count or the overview."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.results = scan(DEMO / 'old', DEMO / 'new')
+        cls.page = build_report(cls.results, DEMO / 'old', DEMO / 'new')
+
+    def test_file_sections_and_tree_rows_carry_verdict_and_model(self):
+        self.assertRegex(self.page, r'<details class="file [^"]*" id="f\d+" '
+                         r'data-p="Ctrl_autosar_rtw/Ctrl.c" data-s="real-change" data-m="Ctrl"')
+        self.assertRegex(self.page, r'<div class="tf [^"]*" data-p="Ctrl_autosar_rtw/Ctrl.c" '
+                         r'data-s="real-change" data-m="Ctrl">')
+        for rel, r in self.results.items():
+            self.assertIn('data-p="{}" data-s="{}"'.format(rel, r['status']), self.page)
+
+    def test_moved_files_are_flagged(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            old, new = Path(tmp) / 'old', Path(tmp) / 'new'
+            body = ''.join('int v{0} = {0};\n'.format(i) for i in range(40))
+            (old / 'a').mkdir(parents=True)
+            (new / 'b').mkdir(parents=True)
+            (old / 'a' / 'Sub.c').write_text(body, encoding='utf-8')
+            (new / 'b' / 'Sub.c').write_text(body, encoding='utf-8')
+            (old / 'keep.c').write_text('int k = 1;\n', encoding='utf-8')
+            (new / 'keep.c').write_text('int k = 2;\n', encoding='utf-8')
+            results = scan(old, new)
+            self.assertTrue(results['b/Sub.c'].get('moved_from'))
+            page = build_report(results, old, new)
+        self.assertIn('data-p="b/Sub.c" data-s="added" data-x="1"', page)
+        self.assertIn('data-p="a/Sub.c" data-s="deleted" data-x="1"', page)
+        self.assertIn('data-p="keep.c" data-s="real-change">', page)
+
+    def test_controls_present(self):
+        self.assertIn('id="flt"', self.page)
+        self.assertIn('placeholder="Filter: path, *.c, status:modified&hellip;"', self.page)
+        self.assertRegex(self.page, r'<input id="fltl" type="checkbox"[^>]*>Search in changed lines')
+        self.assertIn('id="fltn"', self.page)
+        self.assertIn('id="fltp"', self.page)
+        self.assertIn('status:modified,comment', self.page)  # syntax on the tooltip
+
+    def test_script_holds_the_parser_and_stays_offline(self):
+        self.assertIn('/*sq:begin*/', self.page)
+        self.assertIn('function sqParse(', self.page)
+        self.assertIn('function fltMark(', self.page)
+        self.assertIn('.tree details.dir', self.page)   # empty folders collapse
+        self.assertIn('tr:not(.comment):not(.minor)>td.', self.page)   # hidden noise rows skipped
+        self.assertIn('FLT_MIN=2', self.page)
+        self.assertIn('hitModels', self.page)
+        script = self.page[self.page.index('/*sq:begin*/'):]
+        script = script[:script.index('</script>')]
+        self.assertNotIn('=>', script)   # ES5 only
+        self.assertNotRegex(script, r'https?://|import\(|fetch\(|XMLHttpRequest')
+        self.assertNotRegex(self.page, r'<script[^>]+src=|<link[^>]+href=')
+
+    def test_filter_never_touches_counts(self):
+        """The raw-result invariant: the badges and the overview are written
+        from the results, and the filter script never writes to them."""
+        from compare_tool.report import FILTER_JS
+        from compare_tool.scanner import summarize
+        counts = summarize(self.results)
+        self.assertIn('{} Modified</span>'.format(counts['real-change']), self.page)
+        self.assertIn('{} Added</span>'.format(counts['added']), self.page)
+        self.assertIn('{} Deleted</span>'.format(counts['deleted']), self.page)
+        self.assertIn('{} Unimportant</span>'.format(counts['ignorable-only']), self.page)
+        for target in ('badge', 'summary', '.ov', 'mcounts', 'innerHTML'):
+            self.assertNotIn(target, FILTER_JS)
+        self.assertEqual(build_report(self.results, DEMO / 'old', DEMO / 'new').count('class="badge'),
+                         self.page.count('class="badge'))
+
+
+class TestReportAttributesAreQuoted(unittest.TestCase):
+    """Attribute values are escaped with quotes: the filter tooltip holds a
+    phrase example, and a path or model with a `"` must not break out."""
+
+    def test_filter_tooltip_round_trips(self):
+        from html.parser import HTMLParser
+
+        from compare_tool.report import FILTER_SYNTAX
+        page = build_report(scan(DEMO / 'old', DEMO / 'new'), DEMO / 'old', DEMO / 'new')
+        found = {}
+
+        class P(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if attrs.get('id') == 'flt':
+                    found.update(attrs)
+
+        P().feed(page)
+        self.assertEqual(found.get('title'), FILTER_SYNTAX)
+
+    def test_search_attributes_escape_quotes(self):
+        from compare_tool.report import _file_open, _search_attrs
+        results = {'a"b/x.c': {'status': 'added', 'moved_from': 'o.c'}}
+        attrs = _search_attrs('a"b/x.c', results, {'a"b/x.c': 'M"<x>'})
+        self.assertEqual(attrs, ' data-s="added" data-x="1" data-m="M&quot;&lt;x&gt;"')
+        self.assertIn('data-p="a&quot;b/x.c"', _file_open('f0', 'a"b/x.c', 'added'))

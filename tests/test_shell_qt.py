@@ -279,6 +279,45 @@ class TestShellWindow(unittest.TestCase):
         self.addCleanup(dialog.deleteLater)
         self.assertFalse(hasattr(dialog, 'hide_identical'))  # one home: View > Hide identical
 
+    FILTER_RESULTS = {'src/ctrl.c': {'status': 'real-change'},
+                      'src/ctrl.h': {'status': 'identical'},
+                      'gen/Rte_Swc.h': {'status': 'added'},
+                      'old/gone.c': {'status': 'deleted'}}
+
+    def _filtered(self, win, text):
+        win.results = dict(self.FILTER_RESULTS)
+        win.filter_edit.setText(text)
+        win._refresh_tree()
+        return sorted(win._tree_rels())
+
+    def test_tree_filter_uses_the_search_syntax(self):
+        win = self.window()
+        self.assertEqual(self._filtered(win, '*.c'), ['old/gone.c', 'src/ctrl.c'])
+        self.assertEqual(self._filtered(win, 'status:modified'), ['src/ctrl.c'])
+        self.assertEqual(self._filtered(win, '-status:identical ext:h'), ['gen/Rte_Swc.h'])
+        # F8 walks _tree_rels: a filtered-out file is not a stop
+        self.assertNotIn('src/ctrl.h', self._filtered(win, '-status:identical'))
+
+    def test_tree_filter_count_and_problems(self):
+        win = self.window()
+        self._filtered(win, '')
+        self.assertTrue(win.filter_count.isHidden())
+        self.assertTrue(win.filter_problems.isHidden())
+        self._filtered(win, 'status:foo ctrl')
+        self.assertFalse(win.filter_problems.isHidden())
+        self.assertIn('Unknown status "foo"', win.filter_problems.text())
+        self.assertFalse(win.filter_count.isHidden())
+        self.assertEqual(win.filter_count.text(), '2 of 4 files')
+        self._filtered(win, 'result:FAIL')
+        self.assertIn('"result:" is not available here', win.filter_problems.text())
+        self.assertTrue(win.filter_count.isHidden())   # nothing usable is left
+        self._filtered(win, 'result:FAIL ext:c')
+        self.assertEqual(win.filter_count.text(), '2 of 4 files')
+        win._apply_preferences(win._prefs._replace(language='vi'))
+        self.assertEqual(win.filter_count.text(), '2 / 4 tệp')
+        self.assertIn('không dùng được ở đây', win.filter_problems.text())
+        self.assertIn('status:', win.filter_edit.toolTip())
+
     def test_opened_folders_are_remembered_and_open_again_from_recent(self):
         old, new = str(DEMO / 'old'), str(DEMO / 'new')
         first = self.window(old, new)

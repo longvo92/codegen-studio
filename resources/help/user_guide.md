@@ -11,7 +11,8 @@ bar, with **View** or with **Ctrl+1** (Code Check) and **Ctrl+2** (Compare).
    a folder or ZIP on the window. Code Check runs at once.
 2. Read the findings. Select a row to see the code in **Source**; hover it for the reason.
 3. If **Auto Fix (N)** is enabled, press it to repair all codegen errors in one step.
-4. To compare two generations, fill **Compare with** in the same dialog. **Export report…** (**Ctrl+E**) saves an offline HTML report.
+4. To compare two generations, fill **Compare with** in the same dialog. **Export report…** (**Ctrl+E**) saves an offline HTML report;
+   its filter can also **Search in changed lines**.
 
 ## Code Check
 
@@ -35,6 +36,21 @@ Each finding row has four columns: **Result**, **Type**, **Problem** and **Locat
 A check mark on a row means Auto Fix repairs it. **IGNORED**, **EXCEPTION** and **SKIPPED** rows (coverage
 limits, matched exceptions, rules set to `skip`) are hidden until **Show ignored**; the summary says how
 many there are, and its tooltip lists the coverage and the settings applied.
+
+The filter box above the results narrows the rows; **Files** in Compare and the exported report use the
+same syntax. A typed `result:IGNORED` (or `EXCEPTION`, `SKIPPED`) lists those rows even without
+**Show ignored**. A part the box cannot use is named in red under it and skipped.
+
+| Type | Shows |
+|---|---|
+| `rte speed` | Rows containing both words |
+| `"Rte_Read Speed"` | The exact phrase |
+| `*.c`, `rte_*.h` | Files whose name matches the pattern |
+| `-word`, `-status:identical` | Rows without it |
+| `a OR b` | Rows with either |
+| `status:modified,added` | Compare: files with that verdict (`modified`, `comment`, `unimportant`, `added`, `deleted`, `identical`, `error`, `moved`) |
+| `ext:c`, `path:src`, `model:Ctrl` | Compare: extension, path, model |
+| `result:FAIL`, `type:codegen`, `file:Rte` | Code Check: result, type, file |
 
 The check reads generated `.c` files: Sender/Receiver RTE calls against the ARXML, NVM and DEM interface
 packages, and forbidden function calls. It does not expand macros or check BSW integration.
@@ -75,7 +91,7 @@ and no confirmation.
 3. Select a file in **Files** to read its diff. **F7** / **F8** jump to the previous / next change across
    files, **Ctrl+F** searches the open file. Select a **Quick changes** entry to jump to an AUTOSAR or A2L
    change.
-4. Filter files by path, or use **View → Hide identical**. **Comment** and **Unimportant** below the file tree
+4. Filter files in the box above **Files** (syntax under Code Check), or use **View → Hide identical**. **Comment** and **Unimportant** below the file tree
    are compare rules: switching one off mutes those differences, and F7/F8 skip them. **Custom rules**
    (shown once you have added some) lists each custom rule the same way, so you can mute one rule alone.
 

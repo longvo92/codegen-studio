@@ -4,6 +4,7 @@ here so the suite runs on a headless box without PySide6 installed."""
 import unittest
 
 from compare_tool import theme
+from compare_tool.search_query import parse
 from compare_tool.view_model import VERDICT_PRIORITY
 from compare_tool.qtviewer.tree import (STATUS,
                                         build_nodes, filter_nodes,
@@ -112,12 +113,12 @@ class TestFilterNodes(unittest.TestCase):
 
     def test_text_filter_matches_path_substring(self):
         nodes = self._nodes({'src/ctrl.c': 'real-change', 'src/plant.c': 'real-change'})
-        kept = filter_nodes(nodes, text='ctrl')
+        kept = filter_nodes(nodes, parse('ctrl'))
         self.assertEqual(self._rels(kept), ['src/ctrl.c'])
 
     def test_text_filter_drops_folders_without_a_match(self):
         nodes = self._nodes({'a/x.c': 'real-change', 'b/y.c': 'real-change'})
-        kept = filter_nodes(nodes, text='x.c')
+        kept = filter_nodes(nodes, parse('x.c'))
         self.assertEqual([n.name for n in kept], ['a'])
 
     def test_hide_identical_drops_only_identical_files(self):
@@ -137,7 +138,7 @@ class TestFilterNodes(unittest.TestCase):
     def test_hide_identical_and_the_text_filter_compose(self):
         nodes = self._nodes({'src/ctrl.c': 'identical', 'src/ctrl_b.c': 'real-change',
                              'other/ctrl.c': 'real-change'})
-        kept = filter_nodes(nodes, text='src/', hide_identical=True)
+        kept = filter_nodes(nodes, parse('src/'), hide_identical=True)
         self.assertEqual(self._rels(kept), ['src/ctrl_b.c'])
 
     def test_hide_identical_is_off_by_default(self):
@@ -145,6 +146,85 @@ class TestFilterNodes(unittest.TestCase):
         # stable unless the reviewer asked for it
         nodes = self._nodes({'a.c': 'identical'})
         self.assertEqual(self._rels(filter_nodes(nodes)), ['a.c'])
+
+
+class TestFilterQuery(unittest.TestCase):
+    """The Files tree under the shared filter language (search_query)."""
+
+    MAPPING = {'src/ctrl.c': 'real-change', 'src/ctrl.h': 'identical',
+               'src/note.c': 'comment-only', 'gen/Rte_Swc.h': 'added',
+               'quiet/a.c': 'identical', 'old/gone.c': 'deleted'}
+
+    @staticmethod
+    def _rels(nodes):
+        out = []
+        for n in nodes:
+            out.extend(TestFilterQuery._rels(n.children) if n.is_dir else [n.rel])
+        return out
+
+    def _kept(self, text, hide_identical=False, mapping=None, models=None):
+        nodes = build_nodes(_res(mapping or self.MAPPING))
+        return sorted(self._rels(filter_nodes(nodes, parse(text), hide_identical,
+                                              models=models)))
+
+    def test_glob_on_extension(self):
+        self.assertEqual(self._kept('*.c'),
+                         ['old/gone.c', 'quiet/a.c', 'src/ctrl.c', 'src/note.c'])
+
+    def test_ext_key(self):
+        self.assertEqual(self._kept('ext:h'), ['gen/Rte_Swc.h', 'src/ctrl.h'])
+
+    def test_status_ui_word(self):
+        self.assertEqual(self._kept('status:modified'), ['src/ctrl.c'])
+
+    def test_status_list(self):
+        self.assertEqual(self._kept('status:added,deleted'), ['gen/Rte_Swc.h', 'old/gone.c'])
+
+    def test_excluded_status_and_hide_identical_compose(self):
+        self.assertEqual(self._kept('-status:comment', hide_identical=True),
+                         ['gen/Rte_Swc.h', 'old/gone.c', 'src/ctrl.c'])
+        self.assertEqual(self._kept('-status:identical'),
+                         ['gen/Rte_Swc.h', 'old/gone.c', 'src/ctrl.c', 'src/note.c'])
+
+    def test_moved(self):
+        nodes = TestMoveLabel._moved()
+        nodes += build_nodes(_res({'other.c': 'added'}))
+        self.assertEqual(sorted(self._rels(filter_nodes(nodes, parse('status:moved')))),
+                         ['swc_a/Sub.c', 'swc_b/Sub.c'])
+        self.assertEqual(self._rels(filter_nodes(nodes, parse('status:added -status:moved'))),
+                         ['other.c'])
+
+    def test_directory_collapses_when_nothing_below_matches(self):
+        nodes = build_nodes(_res(self.MAPPING))
+        kept = filter_nodes(nodes, parse('status:modified'))
+        self.assertEqual([n.name for n in kept], ['src'])
+
+    def test_path_key_and_exclusion(self):
+        self.assertEqual(self._kept('path:src -ctrl'), ['src/note.c'])
+
+    def test_model_key_uses_the_given_models(self):
+        models = {'gen/Rte_Swc.h': 'Swc', 'src/ctrl.c': 'Ctrl'}
+        self.assertEqual(self._kept('model:swc', models=models), ['gen/Rte_Swc.h'])
+        self.assertEqual(self._kept('model:swc'), [])
+        # a bare word matches the model too, as in the HTML report
+        self.assertEqual(self._kept('swc ext:c', models={'src/ctrl.c': 'Swc'}), ['src/ctrl.c'])
+
+    def test_bad_token_is_ignored_not_an_empty_tree(self):
+        query = parse('status:foo ctrl')
+        self.assertTrue(query.problems)
+        nodes = build_nodes(_res(self.MAPPING))
+        self.assertEqual(sorted(self._rels(filter_nodes(nodes, query))),
+                         ['src/ctrl.c', 'src/ctrl.h'])
+
+    def test_none_and_empty_query_keep_everything(self):
+        nodes = build_nodes(_res(self.MAPPING))
+        self.assertEqual(sorted(self._rels(filter_nodes(nodes, None))), sorted(self.MAPPING))
+        self.assertEqual(sorted(self._rels(filter_nodes(nodes, parse('')))), sorted(self.MAPPING))
+
+    def test_tree_keys(self):
+        from compare_tool.qtviewer.tree import TREE_KEYS
+        self.assertEqual(TREE_KEYS, frozenset({'status', 'ext', 'path', 'model'}))
+        self.assertTrue(parse('result:FAIL', allowed_keys=TREE_KEYS).problems)
 
 
 class TestMoveLabel(unittest.TestCase):

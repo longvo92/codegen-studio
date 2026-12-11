@@ -9,12 +9,14 @@ where these reports are usually opened.
 import datetime
 import html
 import re
+from functools import partial
 from collections import namedtuple
 from pathlib import Path
 
 from . import APP_NAME, consistency, filepair, funcname, naming, syntax, theme
 from .diff_engine import ruleset_for
-from .report_assets import _CSS, _THEME_BUTTON, _THEME_JS
+from .report_assets import (_CSS, _THEME_BUTTON, _THEME_JS, FILTER_JS, FILTER_SYNTAX,
+                            SEARCH_QUERY_JS)
 from .scanner import (looks_binary, read_text, summarize, summarize_a2l,
                       summarize_ifaces, summarize_rte, summarize_swcs)
 from .view_model import (A2L_KINDS, SWC_DISPLAY, VERDICT_MARK, VERDICT_TEXT,
@@ -44,6 +46,12 @@ def _head(title, initial, body_class=''):
 
 def _esc(s):
     return html.escape(s, quote=False)
+
+
+def _attr(s):
+    """An attribute value: quotes escaped too, so a path, model or tooltip
+    holding `"` can never end the attribute it sits in."""
+    return html.escape(s, quote=True)
 
 
 def _root_html(tag, root, label=None):
@@ -569,6 +577,12 @@ def _model_groups(results):
     return out
 
 
+def file_models(results):
+    """{rel: model} as the report groups the files, for the `model:` filter
+    key; empty when the report keeps the flat layout (no model qualifies)."""
+    return {rel: m for m, rels in (_model_groups(results) or {}).items() for rel in rels}
+
+
 def _detail_order(rels, results):
     """Detail-section order inside one group: Modified, Unimportant, Added,
     Deleted; alphabetical within each status. Identical files drop out."""
@@ -749,7 +763,21 @@ def _agg_status(node, results):
         for val in node.values())
 
 
-def _tree_html(results, anchors):
+def _search_attrs(rel, results, models):
+    """The data-* attributes the report's filter reads (see search_query):
+    the verdict, `1` when the file was paired across a move, and the model.
+    Display only -- the filter hides rows, it never changes what they say."""
+    r = results[rel]
+    attrs = ' data-s="{}"'.format(_attr(r['status']))
+    if r.get('moved_from') or r.get('moved_to'):
+        attrs += ' data-x="1"'
+    model = models.get(rel) if models else None
+    if model:
+        attrs += ' data-m="{}"'.format(_attr(model))
+    return attrs
+
+
+def _tree_html(results, anchors, models=None):
     root = {}
     for rel in results:
         parts = rel.replace('\\', '/').split('/')
@@ -780,9 +808,10 @@ def _tree_html(results, anchors):
                 name = '<a onclick="go(\'{}\')">{}</a>'.format(anchors[rel], name)
             # tc-* colors only: tree rows never hide, so the full tree stays
             # visible even while badges hide detail categories (sec-*)
-            out.append('<div class="tf {}" data-p="{}">'
+            out.append('<div class="tf {}" data-p="{}"{}>'
                        '<span class="tmark {}" title="{}">{}</span>{}</div>'
-                       .format(sec.replace('sec-', 'tc-'), _esc(rel), mcls,
+                       .format(sec.replace('sec-', 'tc-'), _attr(rel),
+                               _search_attrs(rel, results, models), mcls,
                                _STATUS_TITLE[st], mark, name))
 
     walk(root)
@@ -955,14 +984,14 @@ def _notes(r):
     return _iface_note(r) + _swc_note(r) + _rte_note(r) + _a2l_note(r)
 
 
-def _file_open(anchor, rel, status, extra='', expanded=False):
+def _file_open(anchor, rel, status, extra='', expanded=False, attrs=''):
     label, tag = _LABEL[status]
     sec = _TREE[status][2]
     if extra:
         extra = ' <span class="hcount">{}</span>'.format(extra)
-    return ('<details class="file {}" id="{}" data-p="{}"{}><summary>{}'
+    return ('<details class="file {}" id="{}" data-p="{}"{}{}><summary>{}'
             ' <span class="tag {}">{}</span>{}</summary><div class="body">'
-            .format(sec, anchor, _esc(rel), ' open' if expanded else '',
+            .format(sec, anchor, _attr(rel), attrs, ' open' if expanded else '',
                     _esc(rel), tag, label, extra))
 
 
@@ -984,13 +1013,14 @@ def _error_banner(results):
             'does not cover them.</div></div>'.format(len(errs), ''.join(lines)))
 
 
-def _file_section(rel, results, old_root, new_root, anchors, max_rows=0):
+def _file_section(rel, results, old_root, new_root, anchors, max_rows=0, models=None):
     """One collapsible detail section for a non-identical file."""
     r = results[rel]
+    open_section = partial(_file_open, attrs=_search_attrs(rel, results, models))
     status = r['status']
     parts = []
     if status == 'error':
-        parts.append(_file_open(anchors[rel], rel, 'error', expanded=True))
+        parts.append(open_section(anchors[rel], rel, 'error', expanded=True))
         parts.append('<div class="filenote">NOT compared &mdash; treat as '
                      'potentially changed.</div>')
         for note in r['notes']:
@@ -1009,7 +1039,7 @@ def _file_section(rel, results, old_root, new_root, anchors, max_rows=0):
         # only the verdict badge: the header answers "must I read this file",
         # and which symbols / which noise kinds are in it is what the diff
         # below is for
-        parts.append(_file_open(anchors[rel], rel, 'real-change', expanded=True))
+        parts.append(open_section(anchors[rel], rel, 'real-change', expanded=True))
         parts.append(_notes(r))
         if r['binary']:
             parts.append('<div class="filenote">Binary file differs.</div>')
@@ -1017,7 +1047,7 @@ def _file_section(rel, results, old_root, new_root, anchors, max_rows=0):
             parts.append(_groups_html(old_lines, new_lines, hunks,
                                       lang, labels, max_rows))
     elif status in ('comment-only', 'ignorable-only'):
-        parts.append(_file_open(anchors[rel], rel, status))
+        parts.append(open_section(anchors[rel], rel, status))
         if not r['hunks']:
             parts.append('<div class="filenote">Line endings / BOM only; '
                          'no content difference.</div>')
@@ -1030,7 +1060,7 @@ def _file_section(rel, results, old_root, new_root, anchors, max_rows=0):
         side = 'add' if status == 'added' else 'del'
         path = Path(new_root if status == 'added' else old_root) / rel
         if looks_binary(path):
-            parts.append(_file_open(anchors[rel], rel, status,
+            parts.append(open_section(anchors[rel], rel, status,
                                     '({} bytes, binary)'.format(path.stat().st_size)))
             parts.append('<div class="filenote">Binary file {}.</div>'.format(status))
         elif status == 'added' and r.get('moved_from'):
@@ -1040,7 +1070,7 @@ def _file_section(rel, results, old_root, new_root, anchors, max_rows=0):
             # says where the content went.
             old_lines = read_text(Path(old_root) / r['moved_from']).split('\n')
             new_lines = read_text(path).split('\n')
-            parts.append(_file_open(anchors[rel], rel, status, _move_note(r),
+            parts.append(open_section(anchors[rel], rel, status, _move_note(r),
                                     expanded=True))
             parts.append(_notes(r))
             parts.append(_groups_html(old_lines, new_lines, r['hunks'],
@@ -1050,14 +1080,14 @@ def _file_section(rel, results, old_root, new_root, anchors, max_rows=0):
             # file's diff. Printing the file again here would be the same bytes
             # a second time -- so this section says where they went and sends
             # the reader there instead.
-            parts.append(_file_open(anchors[rel], rel, status, _move_note(r)))
+            parts.append(open_section(anchors[rel], rel, status, _move_note(r)))
             parts.append(_notes(r))
             parts.append('<div class="filenote">Content shown under '
                          '<a onclick="go(\'{}\')">{}</a>.</div>'.format(
                              anchors[r['moved_to']], _esc(r['moved_to'])))
         else:
             lines = read_text(path).split('\n')
-            parts.append(_file_open(anchors[rel], rel, status,
+            parts.append(open_section(anchors[rel], rel, status,
                                     _move_note(r) or '({} line{})'.format(
                                         len(lines), '' if len(lines) == 1 else 's')))
             parts.append(_notes(r))
@@ -1075,17 +1105,19 @@ def _move_note(r):
     return '({})'.format(_esc(text)) if text else ''
 
 
-def _safe_file_section(rel, results, old_root, new_root, anchors, max_rows=0, diagnostics=None):
+def _safe_file_section(rel, results, old_root, new_root, anchors, max_rows=0, diagnostics=None,
+                       models=None):
     """Fail-safe wrapper: rendering one file (which re-reads it from disk)
     must not kill the whole report -- e.g. the file was deleted or locked
     between scan and render. The failure stays loud: an error section takes
     the file's place."""
     try:
-        return _file_section(rel, results, old_root, new_root, anchors, max_rows)
+        return _file_section(rel, results, old_root, new_root, anchors, max_rows, models)
     except Exception as e:
         if diagnostics is not None:
             diagnostics.append('{}: {}: {}'.format(rel, type(e).__name__, e))
-        return (_file_open(anchors[rel], rel, 'error', expanded=True)
+        return (_file_open(anchors[rel], rel, 'error', expanded=True,
+                           attrs=_search_attrs(rel, results, models))
                 + '<div class="filenote">Rendering failed &mdash; file NOT '
                   'shown, treat as potentially changed: {}: {}</div>'
                   '</div></details>'.format(_esc(type(e).__name__), _esc(str(e))))
@@ -1226,6 +1258,7 @@ def build_report(results, old_root, new_root, old_label=None,
         detail_files = _detail_order(results, results)
         model_anchors = {}
     anchors = {rel: 'f{}'.format(i) for i, rel in enumerate(detail_files)}
+    models = {rel: m for m, rels in (groups or {}).items() for rel in rels}
 
     # The detail sections are rendered first, before the page they sit in, so
     # render failures are known when the header's diagnostics are written.
@@ -1241,11 +1274,12 @@ def build_report(results, old_root, new_root, old_label=None,
             opn = ' open' if c['real-change'] or c['error'] else ''
             detail.append('<details class="model" id="{}" data-m="{}"{}>'
                           '<summary>{} <span class="mcounts">{}</span></summary>'
-                          '<div class="mbody">'.format(model_anchors[m], _esc(m),
+                          '<div class="mbody">'.format(model_anchors[m], _attr(m),
                                                        opn, _esc(m), counts_html))
             for rel in drels:
                 detail.append(_safe_file_section(rel, results, old_root, new_root,
-                                                 anchors, max_diff_lines, diagnostics))
+                                                 anchors, max_diff_lines, diagnostics,
+                                                 models))
             detail.append('</div></details>')
     else:
         for rel in detail_files:
@@ -1291,7 +1325,7 @@ def build_report(results, old_root, new_root, old_label=None,
                      'title="Hide identical, comment-only and Unimportant files, '
                      'and any folder left holding none">Focus on changes</button></div>')
         parts.append('<div class="tree">{}</div>'.format(
-            _tree_html(results, anchors)))
+            _tree_html(results, anchors, models)))
 
     if (not counts['real-change'] and not counts['added']
             and not counts['deleted'] and not counts['error']):
@@ -1307,9 +1341,12 @@ def build_report(results, old_root, new_root, old_label=None,
         parts.append('<div class="toolbar">'
                      '<button type="button" onclick="document.querySelectorAll(\'details.file,details.model\').forEach(d=>d.open=true)">Expand all</button>'
                      '<button type="button" onclick="document.querySelectorAll(\'details.file,details.model\').forEach(d=>d.open=false)">Collapse all</button>'
-                     '<input id="flt" type="search" placeholder="Filter by file / model name&hellip;"'
-                     ' oninput="flt(this.value)">'
-                     '</div>')
+                     '<input id="flt" type="search" placeholder="Filter: path, *.c, status:modified&hellip;"'
+                     ' title="{}" oninput="fltq()">'
+                     '<label class="fltl"><input id="fltl" type="checkbox" onchange="fltq()">'
+                     'Search in changed lines</label>'
+                     '<span id="fltn"></span><span id="fltp"></span>'
+                     '</div>'.format(_attr(FILTER_SYNTAX)))
     parts.extend(detail)
 
     parts.append('<script>'
@@ -1340,15 +1377,7 @@ def build_report(results, old_root, new_root, old_label=None,
                  'var m=d.closest("details.model");if(m)m.open=true;'
                  'if(d.tagName==="DETAILS")d.open=true;'
                  'd.scrollIntoView({behavior:"smooth"});}'
-                 'function flt(q){q=q.trim().toLowerCase();'
-                 'document.querySelectorAll("details.file[data-p]").forEach(function(d){'
-                 'var m=d.closest("details.model");'
-                 'var hit=!q||d.dataset.p.toLowerCase().indexOf(q)>=0'
-                 '||(m&&m.dataset.m.toLowerCase().indexOf(q)>=0);'
-                 'd.style.display=hit?"":"none";});'
-                 'document.querySelectorAll(".tf[data-p]").forEach(function(t){'
-                 't.style.display=(!q||t.dataset.p.toLowerCase().indexOf(q)>=0)?"":"none";});'
-                 'mv();}'
+                 + SEARCH_QUERY_JS + FILTER_JS +
                  'mv();'
                  + _THEME_JS +
                  '</script>')

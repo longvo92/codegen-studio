@@ -210,6 +210,11 @@ summary .tag { display: inline-block; padding: 1px 8px; border-radius: 8px; font
 #flt { background: var(--btn-bg); color: var(--btn-fg); border: 1px solid var(--btn-border);
        border-radius: 4px; padding: 4px 10px; font-size: 12px; width: 280px; margin-left: 10px; }
 #flt:focus { outline: none; border-color: var(--btn-focus); }
+.fltl { font-size: 12px; color: var(--fg-dim); margin-left: 10px; }
+.fltl input { vertical-align: middle; margin: 0 4px 0 0; }
+#fltn { font-size: 12px; color: var(--fg-muted); margin-left: 10px; }
+#fltp { font-size: 12px; color: var(--st-err); margin-left: 10px; }
+mark.sq { background: var(--find-bg); color: inherit; border-radius: 2px; }
 /* the dark/light switch. Fixed, top right, out of the reading column: it is a
    preference about the page, not a fact about the compare, so it must not sit
    among the verdict badges where it would read as one. */
@@ -272,3 +277,299 @@ _THEME_JS = (
     '(function(){var t=null;try{t=localStorage.getItem("cgc-theme");}catch(e){}'
     'sttheme(t==="dark"||t==="light"?t'
     ':document.documentElement.getAttribute("data-theme"),false);})();')
+
+
+# The filter language of compare_tool.search_query, ported to ES5 for the
+# report's inline script (no arrow functions, no external files: a report is
+# opened offline). The same vectors (tests/data/search_query_vectors.json) run
+# against both; change one, change the other. The markers let the parity test
+# cut it out of a rendered report.
+SEARCH_QUERY_JS = r"""/*sq:begin*/
+var SQ_ALIASES={"modified":"real-change","real-change":"real-change",
+"comment":"comment-only","comment-only":"comment-only",
+"unimportant":"ignorable-only","ignorable":"ignorable-only","ignorable-only":"ignorable-only",
+"added":"added","deleted":"deleted","identical":"identical","error":"error","moved":"moved"};
+var SQ_RESULTS=["FAIL","WARN","UNCHECKED","EXCEPTION","IGNORED","SKIPPED"];
+var SQ_KEYS=["status","ext","path","model","result","type","file"];
+function sqHas(a,v){for(var i=0;i<a.length;i++){if(a[i]===v)return true;}return false;}
+function sqMsg(t,v){return v===undefined?t:t.replace("{}",function(){return v;});}
+function sqTokens(s){
+ var out=[],buf="",qs=-1,inq=false,seen=false,i,ch;
+ for(i=0;i<s.length;i++){
+  ch=s.charAt(i);
+  if(inq){
+   if(ch==='"'){if(s.charAt(i+1)==='"'){buf+='"';i++;}else{inq=false;}}
+   else{buf+=ch;}
+  }else if(ch==='"'){inq=true;seen=true;if(qs<0){qs=buf.length;}}
+  else if(/[ \t\n\r\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/.test(ch)){if(buf||seen){out.push([buf,qs]);}buf="";qs=-1;seen=false;}
+  else{buf+=ch;}
+ }
+ if(buf||seen){out.push([buf,qs]);}
+ return out;
+}
+function sqIsGlob(v){return v.indexOf("*")>=0||v.indexOf("?")>=0;}
+function sqGlob(p){
+ var r="",i,c;
+ for(i=0;i<p.length;i++){
+  c=p.charAt(i);
+  r+=c==="*"?"[\\s\\S]*":c==="?"?"[\\s\\S]":c.replace(/[\\^$.*+?()[\]{}|\/-]/g,"\\$&");
+ }
+ return new RegExp("^(?:"+r+")$");
+}
+function sqVals(f,n){
+ var v=f[n],o=[],i;
+ if(v===undefined||v===null){return o;}
+ if(typeof v==="string"){return [v.toLowerCase()];}
+ for(i=0;i<v.length;i++){o.push(String(v[i]).toLowerCase());}
+ return o;
+}
+function sqPath(path,pat){
+ path=path.replace(/\\/g,"/");
+ if(!sqIsGlob(pat)){return path.indexOf(pat)>=0;}
+ var re=sqGlob(pat);
+ if(re.test(path)){return true;}
+ return pat.indexOf("/")<0&&re.test(path.split("/").pop());
+}
+function sqExt(f){
+ var e=sqVals(f,"ext"),o=[],i,b,ps;
+ if(e.length){for(i=0;i<e.length;i++){o.push(e[i].replace(/^\.+/,""));}return o;}
+ ps=sqVals(f,"path");
+ for(i=0;i<ps.length;i++){
+  b=ps[i].replace(/\\/g,"/").split("/").pop();
+  o.push(b.indexOf(".")>=0?b.slice(b.lastIndexOf(".")+1):"");
+ }
+ return o;
+}
+function sqAny(a,fn){for(var i=0;i<a.length;i++){if(fn(a[i]))return true;}return false;}
+function sqHit(t,f){
+ var k=t.kind,v=t.values;
+ if(k==="text"){return sqAny(sqVals(f,"text"),function(x){return x.indexOf(v[0])>=0;});}
+ if(k==="glob"){return sqAny(sqVals(f,"path"),function(p){return sqPath(p,v[0]);});}
+ if(k==="path"||k==="file"){return sqAny(sqVals(f,k),function(p){
+  return sqAny(v,function(x){return sqPath(p,x);});});}
+ if(k==="model"||k==="type"){return sqAny(sqVals(f,k),function(s){
+  return sqAny(v,function(x){return s.indexOf(x)>=0;});});}
+ if(k==="ext"){return sqAny(sqExt(f),function(e){return sqHas(v,e);});}
+ if(k==="result"){return sqAny(sqVals(f,"result"),function(r){return sqHas(v,r.toUpperCase());});}
+ if(sqHas(v,"moved")&&sqHas(sqVals(f,"moved"),"1")){return true;}
+ return sqAny(sqVals(f,"status"),function(s){return sqHas(v,s);});
+}
+function sqTerm(raw,qs,allowed,problems){
+ var neg=false,un,m,name,value,values,i,x,known;
+ if(raw.charAt(0)==="-"&&raw.length>1&&qs!==0){neg=true;raw=raw.slice(1);if(qs>=0){qs-=1;}}
+ un=qs<0?raw:raw.slice(0,qs);
+ m=/^([A-Za-z]+):(?!:)/.exec(un);
+ if(!m){
+  value=raw.toLowerCase();
+  if(!value){return null;}
+  return {kind:qs<0&&sqIsGlob(value)?"glob":"text",values:[value],negate:neg};
+ }
+ name=m[1].toLowerCase();
+ if(!sqHas(SQ_KEYS,name)){problems.push(sqMsg('Unknown key "{}:"',name));return null;}
+ if(!sqHas(allowed,name)){problems.push(sqMsg('"{}:" is not available here',name));return null;}
+ value=raw.slice(m[0].length);
+ values=[];
+ if(qs>=0){if(value){values.push(value.toLowerCase());}}
+ else{x=value.split(",");for(i=0;i<x.length;i++){values.push(x[i].replace(/^\s+|\s+$/g,"").toLowerCase());}}
+ x=[];
+ for(i=0;i<values.length;i++){
+  if(name==="ext"){values[i]=values[i].replace(/^\.+/,"");}
+  if(values[i]){x.push(values[i]);}
+ }
+ values=x;
+ if(!values.length){problems.push(sqMsg('"{}:" needs a value',name));return null;}
+ if(name==="status"||name==="result"){
+  known=[];
+  for(i=0;i<values.length;i++){
+   if(name==="status"){
+    if(SQ_ALIASES.hasOwnProperty(values[i])){known.push(SQ_ALIASES[values[i]]);}
+    else{problems.push(sqMsg('Unknown status "{}"',values[i]));}
+   }else if(sqHas(SQ_RESULTS,values[i].toUpperCase())){known.push(values[i].toUpperCase());}
+   else{problems.push(sqMsg('Unknown result "{}"',values[i]));}
+  }
+  values=known;
+ }
+ if(!values.length){return null;}
+ return {kind:name,values:values,negate:neg};
+}
+function sqParse(text,allowed){
+ allowed=allowed||SQ_KEYS;
+ var problems=[],items=[],toks=sqTokens(text||""),i,j,g,groups=[],joining=false,dangling=false,
+  out=[],terms=[],t;
+ for(i=0;i<toks.length;i++){
+  if(toks[i][0]==="OR"&&toks[i][1]<0){items.push("OR");}
+  else{items.push(sqTerm(toks[i][0],toks[i][1],allowed,problems));}
+ }
+ for(i=0;i<items.length;i++){
+  if(items[i]==="OR"){
+   if(i===0||items[i-1]==="OR"||i===items.length-1){dangling=true;}
+   joining=true;continue;
+  }
+  if(joining&&groups.length){groups[groups.length-1].push(items[i]);}
+  else{groups.push([items[i]]);}
+  joining=false;
+ }
+ if(dangling){problems.push('"OR" needs a term on each side');}
+ for(i=0;i<groups.length;i++){
+  g=[];
+  for(j=0;j<groups[i].length;j++){if(groups[i][j]){g.push(groups[i][j]);}}
+  if(g.length){out.push(g);}
+ }
+ for(i=0;i<out.length;i++){for(j=0;j<out[i].length;j++){
+  t=out[i][j];if(t.kind==="text"&&!t.negate){terms.push(t.values[0]);}}}
+ return {groups:out,problems:problems,empty:!out.length,textTerms:terms};
+}
+function sqMatch(q,f){
+ var i,j,ok;
+ for(i=0;i<q.groups.length;i++){
+  ok=false;
+  for(j=0;j<q.groups[i].length;j++){
+   if(sqHit(q.groups[i][j],f)!==q.groups[i][j].negate){ok=true;break;}
+  }
+  if(!ok){return false;}
+ }
+ return true;
+}
+/*sq:end*/"""
+
+# the filter box's tooltip: the syntax in one line per rule
+FILTER_SYNTAX = '\n'.join((
+    'word: path or model contains word (all words must match)',
+    '"two words": exact phrase',
+    '*.c, rte_*.h: file name pattern',
+    '-word, -status:identical: exclude',
+    'a OR b: either one',
+    'Keys: status:modified,comment,unimportant,added,deleted,identical,error,moved'
+    '  ext:c,h  path:src  model:Name',
+    'Search in changed lines: words also match the changed lines of each file',
+))
+
+# The report's filter, on top of SEARCH_QUERY_JS. It only hides and shows
+# rows (and opens and marks the files whose changed lines matched): badges,
+# counts, verdicts and the overview are never touched. mv() then hides a model
+# group left with no file. Typing is debounced; "Search in changed lines"
+# reads each file's changed cells once and keeps the text.
+FILTER_JS = r"""
+var FLT_KEYS=["status","ext","path","model"],FLT_T=null,FLT_MIN=2,
+ FLT_CELLS=(function(){
+  // changed cells, but not the noise rows hidden by default (tr.comment,
+  // tr.minor): a hit there would open a file onto nothing visible
+  var c=["del","add","delc","addc","delm","addm","mvd","mva"],o=[],i;
+  for(i=0;i<c.length;i++){o.push("tr:not(.comment):not(.minor)>td."+c[i]);}
+  return o.join(",");
+ })();
+function fltq(){clearTimeout(FLT_T);FLT_T=setTimeout(flt,200);}
+function fltLines(d){
+ if(d._sql===undefined){
+  var a=[],c=d.querySelectorAll(FLT_CELLS),i;
+  for(i=0;i<c.length;i++){a.push(c[i].textContent);}
+  d._sql=a.join("\n").toLowerCase();
+ }
+ return d._sql;
+}
+function fltFields(el,lines){
+ var p=el.getAttribute("data-p")||"",m=el.getAttribute("data-m")||"",t=p+"\n"+m;
+ if(lines!==null){t+="\n"+lines;}
+ return {text:t,path:p,status:el.getAttribute("data-s")||"",
+  moved:el.getAttribute("data-x")||"",model:m};
+}
+function fltUnmark(){
+ var ms=document.querySelectorAll("mark.sq"),i,p;
+ for(i=0;i<ms.length;i++){
+  p=ms[i].parentNode;
+  p.replaceChild(document.createTextNode(ms[i].textContent),ms[i]);
+  p.normalize();
+ }
+}
+function fltRanges(l,terms){
+ // [start,end) of every hit in one cell's text, earliest and longest first
+ var out=[],pos=0,best,bl,i,k;
+ for(;;){
+  best=-1;bl=0;
+  for(i=0;i<terms.length;i++){
+   k=l.indexOf(terms[i],pos);
+   if(k>=0&&(best<0||k<best||(k===best&&terms[i].length>bl))){best=k;bl=terms[i].length;}
+  }
+  if(best<0){return out;}
+  out.push([best,best+bl]);pos=best+bl;
+ }
+}
+function fltMark(d,terms){
+ // a hit may span syntax and change spans: the ranges come from the whole
+ // cell text, then each text node wraps its own part of them
+ var c=d.querySelectorAll(FLT_CELLS),i,j,k,r,w,nodes,n,off,s,len,frag,a,b,mk,last;
+ for(i=0;i<c.length;i++){
+  r=fltRanges(c[i].textContent.toLowerCase(),terms);
+  if(!r.length){continue;}
+  w=document.createTreeWalker(c[i],NodeFilter.SHOW_TEXT,null,false);nodes=[];
+  while(w.nextNode()){nodes.push(w.currentNode);}
+  off=0;
+  for(j=0;j<nodes.length;j++){
+   n=nodes[j];s=n.nodeValue;len=s.length;frag=null;last=0;
+   for(k=0;k<r.length;k++){
+    a=Math.max(r[k][0],off)-off;b=Math.min(r[k][1],off+len)-off;
+    if(a>=b){continue;}
+    if(!frag){frag=document.createDocumentFragment();}
+    if(a>last){frag.appendChild(document.createTextNode(s.slice(last,a)));}
+    mk=document.createElement("mark");mk.className="sq";mk.textContent=s.slice(a,b);
+    frag.appendChild(mk);last=b;
+   }
+   if(frag){
+    if(last<len){frag.appendChild(document.createTextNode(s.slice(last)));}
+    n.parentNode.replaceChild(frag,n);
+   }
+   off+=len;
+  }
+ }
+}
+function flt(){
+ clearTimeout(FLT_T);
+ var box=document.getElementById("flt"),q=sqParse(box?box.value:"",FLT_KEYS),
+  lb=document.getElementById("fltl"),lines=!!(lb&&lb.checked),
+  terms=[],seen={},total=0,shown=0,byPath={},hitModels=[],p,k,
+  files=document.querySelectorAll("details.file[data-p]"),
+  rows=document.querySelectorAll(".tf[data-p]"),i,d,L,hit,lh,m,n,pr;
+ // a one-letter word still filters, but is too common to open and mark
+ if(lines){for(k=0;k<q.textTerms.length;k++){
+  if(q.textTerms[k].length>=FLT_MIN){terms.push(q.textTerms[k]);}}}
+ fltUnmark();
+ function count(path,vis){
+  if(!seen.hasOwnProperty(path)){seen[path]=false;total++;}
+  if(vis&&!seen[path]){seen[path]=true;shown++;}
+ }
+ for(i=0;i<files.length;i++){
+  d=files[i];p=d.getAttribute("data-p");
+  L=lines?fltLines(d):null;byPath[p]=L;
+  hit=q.empty||sqMatch(q,fltFields(d,L));
+  d.style.display=hit?"":"none";
+  lh=false;
+  if(hit&&terms.length){for(k=0;k<terms.length;k++){if(L.indexOf(terms[k])>=0){lh=true;break;}}}
+  if(lh){
+   if(!d.open){d.open=true;d._sqo=true;}
+   m=d.closest("details.model");
+   if(m){hitModels.push(m);if(!m.open){m.open=true;m._sqo=true;}}
+   fltMark(d,terms);
+  }else if(d._sqo){d.open=false;d._sqo=false;}
+  count(p,hit);
+ }
+ document.querySelectorAll("details.model").forEach(function(g){
+  if(g._sqo&&hitModels.indexOf(g)<0){g.open=false;g._sqo=false;}
+ });
+ for(i=0;i<rows.length;i++){
+  p=rows[i].getAttribute("data-p");
+  L=lines?(byPath.hasOwnProperty(p)?byPath[p]:""):null;
+  hit=q.empty||sqMatch(q,fltFields(rows[i],L));
+  rows[i].style.display=hit?"":"none";
+  count(p,hit);
+ }
+ // a folder with no row left collapses away, as in the viewer's tree
+ document.querySelectorAll(".tree details.dir").forEach(function(g){
+  g.style.display=q.empty||g.querySelector('.tf:not([style*="none"])')?"":"none";
+ });
+ n=document.getElementById("fltn");
+ if(n){n.textContent=q.empty?"":shown+" of "+total+" files";}
+ pr=document.getElementById("fltp");
+ if(pr){pr.textContent=q.problems.length?"Ignored: "+q.problems.join("; "):"";}
+ mv();
+}
+"""
