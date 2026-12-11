@@ -11,7 +11,8 @@ chỗ code C và ARXML không khớp. **Auto Fix** sửa các khai báo ARXML c�
    hoặc thả thư mục/ZIP vào cửa sổ. Code Check chạy ngay.
 2. Đọc danh sách finding. Chọn một dòng để xem code trong **Source**; rê chuột lên dòng để xem lý do.
 3. Nếu **Auto Fix (N)** bật, bấm để sửa toàn bộ lỗi codegen trong một bước.
-4. Để so sánh hai lần generate, điền **So sánh với** trong cùng hộp thoại. **Xuất report…** (**Ctrl+E**) lưu HTML report đọc offline.
+4. Để so sánh hai lần generate, điền **So sánh với** trong cùng hộp thoại. **Xuất report…** (**Ctrl+E**) lưu HTML report đọc offline; ô lọc của
+   report còn có **Search in changed lines** để tìm trong các dòng thay đổi.
 
 ## Code Check
 
@@ -35,6 +36,21 @@ Mỗi dòng có bốn cột: **Kết quả**, **Loại**, **Lỗi** và **Vị t
 Dấu tích trên dòng nghĩa là Auto Fix sửa được. Các dòng **IGNORED**, **EXCEPTION**, **SKIPPED** (giới hạn
 coverage, exception khớp, rule đặt `skip`) bị ẩn cho tới khi bật **Hiện mục bỏ qua**; dòng tóm tắt ghi số
 lượng, tooltip liệt kê coverage và các thiết lập đã áp dụng.
+
+Ô lọc phía trên kết quả thu hẹp các dòng; **Cây file** trong So sánh và report xuất ra dùng cùng cú pháp.
+Gõ `result:IGNORED` (hoặc `EXCEPTION`, `SKIPPED`) sẽ liệt kê các dòng đó cả khi chưa bật **Hiện mục bỏ
+qua**. Phần nào ô lọc không dùng được sẽ được ghi màu đỏ bên dưới và bỏ qua.
+
+| Gõ | Hiện |
+|---|---|
+| `rte speed` | Dòng chứa cả hai từ |
+| `"Rte_Read Speed"` | Đúng cụm từ |
+| `*.c`, `rte_*.h` | File có tên khớp mẫu |
+| `-word`, `-status:identical` | Dòng không chứa nó |
+| `a OR b` | Dòng có một trong hai |
+| `status:modified,added` | So sánh: file có verdict đó (`modified`, `comment`, `unimportant`, `added`, `deleted`, `identical`, `error`, `moved`) |
+| `ext:c`, `path:src`, `model:Ctrl` | So sánh: phần mở rộng, đường dẫn, model |
+| `result:FAIL`, `type:codegen`, `file:Rte` | Code Check: kết quả, loại, file |
 
 Code Check đọc file `.c` được sinh: RTE call Sender/Receiver so với ARXML, Interface Package NVM/DEM và lời
 gọi hàm bị cấm. Không expand macro và không kiểm tra tích hợp BSW.
@@ -74,7 +90,7 @@ xác nhận.
    commit. Chỉ dùng commit local; không fetch hay checkout.
 3. Chọn file trong **Cây file** để xem diff. **F7** / **F8** đến thay đổi trước / sau giữa các file,
    **Ctrl+F** tìm trong file đang mở. Chọn một mục trong **Thay đổi chính** để đến thay đổi AUTOSAR hoặc A2L.
-4. Lọc file theo đường dẫn, hoặc dùng **Xem → Ẩn file Identical**. **Comment** và **Unimportant** dưới cây
+4. Lọc file trong ô phía trên **Cây file** (cú pháp ở phần Code Check), hoặc dùng **Xem → Ẩn file Identical**. **Comment** và **Unimportant** dưới cây
    file là quy tắc so sánh: tắt một mục sẽ làm mờ các khác biệt đó và F7/F8 bỏ qua chúng. **Quy tắc tùy
    chỉnh** (hiện khi đã thêm quy tắc) liệt kê từng quy tắc tùy chỉnh theo cách đó, nên có thể làm mờ riêng
    một quy tắc.
