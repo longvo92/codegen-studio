@@ -31,8 +31,9 @@ from .. import config as app_config_module
 from ..diff_engine import RULES
 from ..messages import Message
 from ..main import default_report_name
-from ..report import write_report
+from ..report import file_models, write_report
 from ..scanner import summarize
+from ..search_query import parse as parse_query
 from ..view_model import VERDICT_TEXT, has_visible_change, rule_tally
 from .codecheck import CodeCheckPage
 from .dialogs import show_about, show_release_notes, show_user_guide
@@ -44,7 +45,8 @@ from .gitpicker import pick_commit, ref_label
 from .pickers import pick_open
 from .shell import AppShell, entry_to_request, request_to_entry
 from .summary import SummaryPanel
-from .tree import (STATUS, build_nodes, filter_nodes, move_tooltip,
+from .searchbox import TREE_KEYS_LINE, problem_label, show_problems, syntax_tooltip
+from .tree import (STATUS, TREE_KEYS, build_nodes, filter_nodes, move_tooltip,
                    status_color)
 from .worker import ScanWorker, TaskWorker
 
@@ -172,19 +174,30 @@ class MainWindow(AppShell):
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
 
-        # path search only. Verdicts never remove a row: the folder structure
-        # must stay stable so the reviewer's bearings do not shift when change
-        # categories are folded away.
+        # the shared filter language (search_query). A verdict never removes
+        # a row on its own: the folder structure must stay stable so the
+        # reviewer's bearings do not shift when change categories are folded
+        # away. A `status:` key is typed by the reviewer, shown in the box and
+        # gone when it is cleared -- the same reasoning as "Hide identical".
         self.filter_edit = QLineEdit()
-        self._text.bind(self.filter_edit.setPlaceholderText, 'Filter by path…')
+        self._text.bind(self.filter_edit.setPlaceholderText, 'Filter: path, *.c, status:modified…')
+        self._text.bind_rendered(self.filter_edit.setToolTip,
+                                 lambda tr: syntax_tooltip(tr, TREE_KEYS_LINE))
         self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(self._refresh_tree)
+        self.filter_problems = problem_label()
+        self.filter_count = QLabel()
+        self.filter_count.setObjectName('filterCount')
+        self.filter_count.hide()
+        self._filter_state = ((), None)   # (problems, (shown, total) or None)
 
         tree_box = QWidget()
         lv = QVBoxLayout(tree_box)
         lv.setContentsMargins(6, 4, 6, 0)
         lv.setSpacing(4)
         lv.addWidget(self.filter_edit)
+        lv.addWidget(self.filter_problems)
+        lv.addWidget(self.filter_count)
         lv.addWidget(self.tree, 1)
 
         # quick-changes rollup under the tree: the same "what changed in the
@@ -529,6 +542,7 @@ class MainWindow(AppShell):
             self.code_check.retranslate()
             self.diff.retranslate()
             self._update_tree_labels()
+            self._update_filter_labels()
         self._set_theme(prefs.theme)
         if (before.comment != prefs.comment or before.unimportant != prefs.unimportant
                 or before.muted_rules != prefs.muted_rules):
@@ -1401,14 +1415,29 @@ class MainWindow(AppShell):
     # --- tree fill + selection ---
 
     def _refresh_tree(self):
-        """Rebuild the tree from results under the current path filter. Cheap
+        """Rebuild the tree from results under the current filter. Cheap
         enough to run on every keystroke; selection is not preserved."""
         self.tree.clear()
-        if not self.results:
-            return
-        self._fill_tree(filter_nodes(
-            build_nodes(self.results), text=self.filter_edit.text(),
-            hide_identical=self._prefs.hide_identical))
+        query = parse_query(self.filter_edit.text(), allowed_keys=TREE_KEYS)
+        counts = None
+        if self.results:
+            # the model grouping is only worked out when `model:` asks for it
+            models = file_models(self.results) if 'model' in query.keys_used else None
+            nodes = filter_nodes(build_nodes(self.results), query,
+                                 hide_identical=self._prefs.hide_identical, models=models)
+            self._fill_tree(nodes)
+            if not query.empty or self._prefs.hide_identical:
+                counts = (len(self._tree_rels()), len(self.results))
+        self._filter_state = (tuple(query.problems), counts)
+        self._update_filter_labels()
+
+    def _update_filter_labels(self):
+        """The skipped-token line and the "N of M files" count under the
+        Files filter, in the current language."""
+        problems, counts = self._filter_state
+        show_problems(self.filter_problems, self._text, problems)
+        self.filter_count.setText(self._text('{} of {} files', *counts) if counts else '')
+        self.filter_count.setVisible(counts is not None)
 
     def _refresh_tree_keep_selection(self):
         """Rebuild the tree and put the reviewer back on the file they were
@@ -1623,6 +1652,8 @@ QTabBar#workspaceModes::tab {{ padding:10px 28px; font-size:13px;
 QTabBar#workspaceModes::tab:selected {{ color:{fg-strong}; background:{panel-3};
                                       border-bottom:3px solid {accent-2}; }}
 QToolBar#viewBar {{ padding:0 6px; spacing:0; }}
+QLabel#filterProblems {{ color:{state-error}; }}
+QLabel#filterCount {{ color:{fg-muted}; }}
 QDockWidget {{ color:{header-fg}; font-size:11px; font-weight:bold; }}
 QDockWidget::title {{ background:{chrome-bar-bg}; padding:5px 8px; text-align:left;
                      border-top:1px solid {border}; }}
@@ -1711,8 +1742,8 @@ def apply_theme(app):
     p.setColor(QPalette.ToolTipText, text)
     p.setColor(QPalette.Highlight, QColor(theme.c('tree-selected')))
     p.setColor(QPalette.HighlightedText, QColor(theme.c('fg-strong')))
-    # the filter box's "Filter by path…" placeholder: Fusion fades it so far it
-    # is barely legible, so set an explicit, readable grey
+    # the filter boxes' placeholders: Fusion fades them so far they
+    # are barely legible, so set an explicit, readable grey
     p.setColor(QPalette.PlaceholderText, QColor(theme.c('st-ign')))
     app.setPalette(p)
     app.setStyleSheet(_QSS.format(**theme.palette()))

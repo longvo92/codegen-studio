@@ -97,35 +97,51 @@ def build_nodes(results):
     return walk(root)
 
 
-def filter_nodes(nodes, text='', hide_identical=False):
-    """Narrow the tree to files whose path matches `text` (a directory
-    survives only if a descendant matches, so empty folders collapse away).
+# the filter keys the Files tree offers (search_query); Code Check's own
+# keys (result:, type:, file:) are reported as problems here
+TREE_KEYS = frozenset({'status', 'ext', 'path', 'model'})
 
-    `hide_identical` additionally drops every file the compare found no
-    difference in. It is the one status-driven filter, and it is OFF by
-    default and asked for explicitly: a verdict never removes a row on its
-    own, because the folder structure has to stay stable while the reviewer
-    works. A regenerated tree is mostly untouched files, though, so scrolling
-    past hundreds of `=` rows to reach five changed ones is its own kind of
-    hiding -- the reviewer gets to make that call with a button they can undo.
 
-    Only a genuinely identical file goes. A Comment or Unimportant file whose
-    rows the reviewer greyed out with the category toggles is still a file that
-    differs, and it keeps its row: greying is a reading aid, not a verdict.
+def node_fields(node, model=''):
+    """The search fields of a file node: what `status:`, `ext:`, `path:`,
+    `model:` and a bare word are matched against."""
+    return {'text': node.rel or '', 'path': node.rel or '', 'status': node.status,
+            'moved': '1' if node.move else '', 'model': model}
+
+
+def filter_nodes(nodes, query=None, hide_identical=False, models=None):
+    """Narrow the tree to files that pass `query` (a parsed search_query
+    Query, or None). A directory survives only if a descendant passes, so
+    empty folders collapse away. `models` maps a file to its model name for
+    `model:`; without it `model:` matches nothing.
+
+    A verdict never removes a row on its own, because the folder structure has
+    to stay stable while the reviewer works. Two status-driven filters exist,
+    both asked for explicitly and undone as easily: a `status:` key the
+    reviewer types into the box (shown there, gone when the box is cleared),
+    and `hide_identical`. A regenerated tree is mostly untouched files, so
+    scrolling past hundreds of `=` rows to reach five changed ones is its own
+    kind of hiding -- the reviewer gets to make that call.
+
+    `hide_identical` drops only a genuinely identical file. A Comment or
+    Unimportant file whose rows the reviewer greyed out with the category
+    toggles is still a file that differs, and it keeps its row: greying is a
+    reading aid, not a verdict.
     """
-    text = text.strip().lower()
-    if not text and not hide_identical:
+    active = query is not None and not query.empty
+    if not active and not hide_identical:
         return list(nodes)
+    models = models or {}
     out = []
     for n in nodes:
         if n.is_dir:
-            kids = filter_nodes(n.children, text, hide_identical)
+            kids = filter_nodes(n.children, query, hide_identical, models)
             if kids:
                 out.append(n._replace(children=kids))
             continue
         if hide_identical and n.status == 'identical':
             continue
-        if text and text not in (n.rel or '').lower():
+        if active and not query.matches(node_fields(n, models.get(n.rel, ''))):
             continue
         out.append(n)
     return out

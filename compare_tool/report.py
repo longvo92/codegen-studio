@@ -569,6 +569,12 @@ def _model_groups(results):
     return out
 
 
+def file_models(results):
+    """{rel: model} as the report groups the files, for the `model:` filter
+    key; empty when the report keeps the flat layout (no model qualifies)."""
+    return {rel: m for m, rels in (_model_groups(results) or {}).items() for rel in rels}
+
+
 def _detail_order(rels, results):
     """Detail-section order inside one group: Modified, Unimportant, Added,
     Deleted; alphabetical within each status. Identical files drop out."""
