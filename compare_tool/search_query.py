@@ -161,6 +161,12 @@ class Query:
         self.text_terms = tuple(t.values[0] for g in self.groups for t in g
                                 if t.kind == 'text' and not t.negate)
 
+    def wanted(self, key):
+        """The values a non-excluded ``key:`` term asks for (for example the
+        results ``result:`` names), as a frozenset."""
+        return frozenset(v for g in self.groups for t in g
+                         if t.kind == key and not t.negate for v in t.values)
+
     def matches(self, fields):
         """Whether an item with these fields passes. ``fields`` maps a field
         name to a string or to a collection of strings (any may match)."""

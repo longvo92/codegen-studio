@@ -271,6 +271,59 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertIn('STALE', self.page.status.text())
         self.assertIn(str(self.root.resolve()), self.page.result_source.text())
 
+    def test_filter_uses_the_search_syntax(self):
+        self.code.write_text('void Ctrl_Step(void) {\n  Rte_Write_Speed_Value();\n'
+                             '  Rte_Call_Service_Run();\n  Rte_Send_Event_Value();\n}',
+                             encoding='utf-8')
+        self.run_check()
+        page = self.page
+
+        def shown(text):
+            page.search.setText(text)
+            return [page.findings.topLevelItem(i).text(0)
+                    for i in range(page.findings.topLevelItemCount())]
+
+        self.assertFalse(page.show_ignored.isChecked())
+        self.assertEqual(shown(''), ['FAIL', 'WARN'])
+        self.assertEqual(shown('result:FAIL'), ['FAIL'])
+        self.assertEqual(shown('result:warn'), ['WARN'])
+        self.assertEqual(shown('result:fail OR orphan'), ['FAIL', 'WARN'])
+        # an explicit quiet result shows those rows with "Show ignored" off
+        self.assertEqual(shown('result:IGNORED'), ['IGNORED', 'IGNORED'])
+        self.assertEqual(shown('result:fail,ignored Rte_Send'), ['IGNORED'])
+        self.assertEqual(shown('type:codegen'), ['FAIL', 'WARN'])          # category key
+        self.assertEqual(shown('type:"codegen error"'), ['FAIL', 'WARN'])  # its label
+        self.assertEqual(shown('type:rule'), [])
+        self.assertEqual(shown('file:ctrl.c'), ['FAIL'])
+        self.assertEqual(shown('file:other'), [])
+        self.assertEqual(shown('ext:c'), ['FAIL'])
+        self.assertEqual(shown('ext:arxml'), ['WARN'])
+        self.assertEqual(shown('-mismatch'), ['WARN'])
+        self.assertTrue(page.filter_problems.isHidden())
+        # a Files-only key is skipped, shown, and never empties the list
+        self.assertEqual(shown('status:added'), ['FAIL', 'WARN'])
+        self.assertFalse(page.filter_problems.isHidden())
+        self.assertIn('"status:" is not available here', page.filter_problems.text())
+        self.assertEqual(shown(''), ['FAIL', 'WARN'])
+        self.assertTrue(page.filter_problems.isHidden())
+        self.assertIn('result:', page.search.toolTip())
+        self.assertEqual(page.search.placeholderText(), 'Filter: rule, file, result:FAIL, -type:…')
+
+    def test_filter_keeps_the_selected_row_while_it_still_matches(self):
+        self.code.write_text('void Ctrl_Step(void) {\n  Rte_Write_Speed_Value();\n'
+                             '  Rte_Call_Service_Run();\n  Rte_Send_Event_Value();\n}',
+                             encoding='utf-8')
+        self.run_check()
+        page = self.page
+        page.show_ignored.setChecked(True)
+        target = next(page.findings.topLevelItem(i) for i in range(page.findings.topLevelItemCount())
+                      if 'Rte_Send_Event_Value' in page.findings.topLevelItem(i).text(2))
+        page.findings.setCurrentItem(target)
+        page.search.setText('result:IGNORED')
+        self.assertIn('Rte_Send_Event_Value', page.findings.currentItem().text(2))
+        page.search.setText('result:IGNORED -Rte_Send')
+        self.assertIn('Rte_Call_Service_Run', page.findings.currentItem().text(2))
+
     def test_rerun_clears_selection_before_discarding_results(self):
         self.code.write_text('void Ctrl_Step(void) { Rte_Read_Speed_Missing(); Rte_Send_Event_Value(); }',
                              encoding='utf-8')

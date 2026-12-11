@@ -21,11 +21,13 @@ from ..fix_suggestions import (AutoFixError, apply_auto_fix, auto_fix_suggestion
 from ..consistency import (CATEGORY_LABEL, CHECKER_SCOPE, finding_detail, finding_location,
                            ignored_explanation)
 from ..scanner import read_text
+from ..search_query import parse as parse_query
 from ..syntax import language_for
 from .diffpane import DiffEditor
 from .i18n import Texts
 from .highlight import CodeHighlighter
 from .icons import icon
+from .searchbox import CHECK_KEYS_LINE, problem_label, show_problems, syntax_tooltip
 from .worker import CodeCheckWorker, TaskWorker
 
 
@@ -36,6 +38,9 @@ _RESULT_ROLES = {
 # rows that explain coverage rather than report a problem: hidden until
 # "Show ignored" is on (UNCHECKED always shows -- it makes a result INCOMPLETE)
 _QUIET = frozenset(('IGNORED', 'EXCEPTION', 'SKIPPED'))
+# the filter keys Code Check offers (search_query); the Files-only keys
+# (status:, model:) are reported as problems here
+CHECK_KEYS = frozenset({'result', 'type', 'file', 'path', 'ext'})
 _COLUMNS = ['Result', 'Type', 'Problem', 'Location']
 
 
@@ -134,7 +139,9 @@ class CodeCheckPage(QWidget):
         self.severity.currentIndexChanged.connect(self._filter_rows)
         self.severity.setEnabled(False)
         self.search = QLineEdit()
-        self._text.bind(self.search.setPlaceholderText, 'Filter by rule, file, runnable or API…')
+        self._text.bind(self.search.setPlaceholderText, 'Filter: rule, file, result:FAIL, -type:…')
+        self._text.bind_rendered(self.search.setToolTip,
+                                 lambda tr: syntax_tooltip(tr, CHECK_KEYS_LINE))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter_rows)
         self.search.setEnabled(False)
@@ -157,6 +164,8 @@ class CodeCheckPage(QWidget):
         self.undo_button.setObjectName('undoFix')
         self.undo_button.clicked.connect(self._undo_fix)
         finding_layout.addLayout(filters)
+        self.filter_problems = problem_label()
+        finding_layout.addWidget(self.filter_problems)
         # why Auto Fix is off, or what the last write did -- never a path
         self.fix_status = QLabel()
         self.fix_status.setObjectName('fixStatus')
@@ -427,17 +436,21 @@ class CodeCheckPage(QWidget):
         self._clear_source()
         wanted = self.severity.currentData()
         show_quiet = self.show_ignored.isChecked()
-        query = self.search.text().casefold().strip()
+        query = parse_query(self.search.text(), allowed_keys=CHECK_KEYS)
+        show_problems(self.filter_problems, self._text, query.problems)
+        # an explicit IGNORED/EXCEPTION/SKIPPED, in the combo or as result:,
+        # shows those rows too
+        asked = query.wanted('result') | {wanted}
         fixes = self.auto_fix.fixes if self.auto_fix is not None else frozenset()
         items, selected = [], None
         for index, (severity, finding) in enumerate(self._rows):
             if wanted and severity != wanted:
                 continue
-            # an explicit IGNORED/EXCEPTION/SKIPPED filter shows them too
-            if severity in _QUIET and not (show_quiet or wanted == severity):
+            if severity in _QUIET and not (show_quiet or severity in asked):
                 continue
             columns = self._columns(severity, finding)
-            if query and query not in (' '.join(columns) + ' ' + pformat(finding)).casefold():
+            if not query.empty and not query.matches(
+                    self._search_fields(severity, finding, columns)):
                 continue
             item = QTreeWidgetItem(columns)
             item.setData(0, Qt.UserRole, index)
@@ -458,6 +471,17 @@ class CodeCheckPage(QWidget):
         self._set_count(Message('{} of {} results shown', count, len(self._rows))
                         if self._rows else ('No findings or coverage items.' if self.check else 'No results yet'))
         self._select_finding()
+
+    @staticmethod
+    def _search_fields(severity, finding, columns):
+        """What the filter matches a row against: a bare word the columns and
+        the whole finding (as before), `type:` the category key and its label
+        (English and shown), `file:`/`path:`/`ext:` the location."""
+        file = finding_location(finding)[0] or ''
+        category = finding.get('category')
+        types = frozenset((category, CATEGORY_LABEL[category], columns[1])) if category else ''
+        return {'text': ' '.join(columns) + ' ' + pformat(finding), 'result': severity,
+                'type': types, 'file': file, 'path': file}
 
     _FIXABLE = Qt.UserRole + 1
 

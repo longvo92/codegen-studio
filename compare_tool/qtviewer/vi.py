@@ -352,7 +352,7 @@ VI = {
     'Exclude': 'Loại trừ',
     'Ignore ports': 'Bỏ qua Port',
     'All results': 'Mọi kết quả',
-    'Filter by rule, file, runnable or API…': 'Lọc theo rule, file, Runnable hoặc API…',
+    'Filter: rule, file, result:FAIL, -type:…': 'Lọc: rule, file, result:FAIL, -type:…',
     'No results yet': 'Chưa có kết quả',
     'Result': 'Kết quả',
     'Source': 'Source',

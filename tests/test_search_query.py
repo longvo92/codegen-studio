@@ -76,6 +76,11 @@ class GrammarTest(unittest.TestCase):
         query = parse('Foo "a b" -bar *.c status:added x OR y')
         self.assertEqual(query.text_terms, ('foo', 'a b', 'x', 'y'))
 
+    def test_wanted_lists_values_asked_for_by_positive_keys(self):
+        query = parse('result:IGNORED,fail -result:WARN x OR result:SKIPPED')
+        self.assertEqual(query.wanted('result'), frozenset({'IGNORED', 'FAIL', 'SKIPPED'}))
+        self.assertEqual(query.wanted('status'), frozenset())
+
     def test_moved_field_accepts_bool_like_strings_only_as_one(self):
         query = parse('status:moved')
         self.assertTrue(query.matches({'moved': '1'}))
