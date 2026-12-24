@@ -24,6 +24,7 @@ IDENT_RE = re.compile(r'^[A-Za-z_]\w*$')
 TOKEN_RE = re.compile(
     r'[A-Za-z_]\w*'                                  # identifier / keyword
     r'|0[xX][0-9a-fA-F]+[uUlL]*'                     # hex literal
+    r'|0[bB][01]+[uUlL]*'                            # binary literal
     r'|\d+\.?\d*(?:[eE][+-]?\d+)?[uUlLfF]*'          # numeric literal
     r'|"(?:\\.|[^"\\])*"'                            # string literal
     r"|'(?:\\.|[^'\\])*'"                            # char literal
@@ -74,6 +75,140 @@ def _collect_line_pair_renames(old_line, new_line, mapping, accept=None):
                 return False
             mapping[a] = b
     return True
+
+
+# AUTOSAR compiler abstraction (Compiler.h): VAR(type, class) name.
+_TYPE_MACROS = frozenset(
+    ('FUNC', 'VAR', 'CONST', 'P2VAR', 'P2CONST', 'CONSTP2VAR', 'CONSTP2CONST'))
+_QUALIFIERS = frozenset(
+    ('const', 'volatile', 'static', 'register', 'restrict', 'auto', 'inline'))
+# A statement that starts like this declares no object of this file.
+_NOT_A_DECLARATION = frozenset("""
+    extern typedef return goto case default else do if while switch break
+    continue sizeof
+""".split())
+_TAG_KEYWORDS = frozenset(('struct', 'union', 'enum'))
+_DECLARATOR_END = frozenset(';=[,:)')
+
+
+def _close_paren(toks, i):
+    """Index after the parenthesis group that opens at toks[i]."""
+    depth = 0
+    while i < len(toks):
+        depth += (toks[i] == '(') - (toks[i] == ')')
+        i += 1
+        if not depth:
+            break
+    return i
+
+
+def _declared_in(toks, params=False):
+    """Object and parameter names declared by one statement (its tokens
+    without the closing ``;``). Anything not recognised declares nothing:
+    a missed name only means its rename is reported as a real change."""
+    names = set()
+    if toks[:2] == ['for', '(']:
+        toks = toks[2:]
+    if not toks or toks[0] in _NOT_A_DECLARATION:
+        return names
+    i = 0
+    while i < len(toks) and toks[i] in _QUALIFIERS:
+        i += 1
+    if i < len(toks) and toks[i] in _TYPE_MACROS and toks[i + 1:i + 2] == ['(']:
+        i = _close_paren(toks, i + 1)
+    elif i < len(toks) and toks[i] in _TAG_KEYWORDS:
+        i += 2
+    elif i < len(toks) and toks[i] in C_KEYWORDS:
+        while i < len(toks) and toks[i] in C_KEYWORDS:
+            i += 1
+    elif i < len(toks) and is_identifier(toks[i]):
+        i += 1
+    else:
+        return names
+    first = True
+    while i < len(toks):
+        while i < len(toks) and (toks[i] == '*' or toks[i] in _QUALIFIERS):
+            i += 1
+        if i >= len(toks) or not is_identifier(toks[i]):
+            break
+        end = toks[i + 1] if i + 1 < len(toks) else ';'
+        if end == '(' and first and not params:
+            # a function: its parameters are names of this file
+            close = _close_paren(toks, i + 1)
+            start = depth = 0
+            inner = toks[i + 2:close - 1] + [',']
+            for k, tok in enumerate(inner):
+                depth += (tok == '(') - (tok == ')')
+                if tok == ',' and not depth:
+                    names |= _declared_in(inner[start:k], params=True)
+                    start = k + 1
+            break
+        if end not in _DECLARATOR_END:
+            break
+        names.add(toks[i])
+        first = False
+        # the next declarator follows a comma outside every bracket
+        depth = 0
+        i += 1
+        while i < len(toks) and (depth or toks[i] != ','):
+            depth += (toks[i] in '([{') - (toks[i] in ')]}')
+            i += 1
+        i += 1
+    return names
+
+
+def _own_names(shadow):
+    """Names a rename may touch: the variables and parameters this file
+    declares itself.
+
+    Everything else is a name some other file gives a meaning to, so another
+    name there is another thing: types (uint8 -> uint16), extern objects and
+    calibrations, struct members (rtU.VehSpd -> rtU.EngSpd), macros and
+    include paths. A name used as one of those anywhere in the file is left
+    out even when a local shares its spelling."""
+    code = []
+    foreign = set()
+    directive = False
+    for line in shadow.split('\n'):
+        directive = directive or line.lstrip().startswith('#')
+        if directive:
+            foreign.update(tokenize(line))
+            directive = line.rstrip().endswith('\\')
+        else:
+            code.append(line)
+    toks = tokenize('\n'.join(code))
+    names = set()
+    start = 0
+    members = []  # per open brace: does it enclose struct/union/enum members?
+    for i, tok in enumerate(toks):
+        if tok == '.' or (tok == '>' and i and toks[i - 1] == '-'):
+            foreign.update(toks[i + 1:i + 2])
+        if tok not in '{};':
+            continue
+        # an initialiser or compound literal: still the same statement
+        if tok == '{' and start < i and toks[i - 1] in ('=', ',', '('):
+            members.append(None)
+            continue
+        if tok == '}' and members and members[-1] is None:
+            members.pop()
+            continue
+        if tok == '{' and members and members[-1] is None:
+            members.append(None)
+            continue
+        statement = toks[start:i]
+        start = i + 1
+        if members and members[-1]:
+            foreign.update(statement)
+        else:
+            names |= _declared_in(statement)
+            if statement[:1] == ['extern']:
+                foreign.update(t for t, after in zip(statement, statement[1:] + [';'])
+                               if after in _DECLARATOR_END and after != ')')
+        if tok == '{':
+            members.append(bool(_TAG_KEYWORDS & set(statement)) and '(' not in statement)
+        elif tok == '}' and members:
+            members.pop()
+    return names - foreign
 
 
 # Identifiers this file only ever *references*, never defines, so a
@@ -133,6 +268,9 @@ def detect_renames(old_shadow, new_shadow, hunks=None):
       rename); this also rejects variable swaps (a<->b), which are real
       semantic changes, and guarantees that applying the map can never
       break lines that were previously equal
+    - both names are variables or parameters declared in their own file
+      (see _own_names): another type, member, extern object, macro or
+      include is a different thing, however consistent the swap looks
 
     Returns dict {old: new} or None when nothing usable remains.
     The caller must verify per line by applying the map and re-diffing.
@@ -159,6 +297,7 @@ def detect_renames(old_shadow, new_shadow, hunks=None):
     old_ids = set(t for t in tokenize(old_shadow) if is_identifier(t))
     new_ids = set(t for t in tokenize(new_shadow) if is_identifier(t))
     calls = _call_names(old_shadow) | _call_names(new_shadow)
+    old_own, new_own = _own_names(old_shadow), _own_names(new_shadow)
     mapping = {}
     for o, ns in fwd.items():
         if len(ns) != 1:
@@ -168,6 +307,8 @@ def detect_renames(old_shadow, new_shadow, hunks=None):
             continue
         if o in new_ids or n in old_ids:
             continue  # not a true rename (name still in use / swap)
+        if o not in old_own or n not in new_own:
+            continue  # a type, member, extern object, macro or include
         if _is_authored_name(o) or _is_authored_name(n):
             continue  # RTE port / DWork field / macro-enum -- not this file's to rename
         if (o in calls or n in calls) and not _generated_call_pair(o, n):
