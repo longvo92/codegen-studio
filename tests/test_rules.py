@@ -40,8 +40,8 @@ class TestRename(unittest.TestCase):
         self.assertEqual(c_rules.detect_renames(old, new), {'rtb_A': 'rtb_B'})
 
     def test_two_pairs(self):
-        old = "x = a + b; y = a * b;"
-        new = "x = c + d; y = c * d;"
+        old = "real_T a, b; x = a + b; y = a * b;"
+        new = "real_T c, d; x = c + d; y = c * d;"
         self.assertEqual(c_rules.detect_renames(old, new), {'a': 'c', 'b': 'd'})
 
     def test_inconsistent(self):
@@ -117,6 +117,46 @@ class TestRename(unittest.TestCase):
         new = "int spd_in; spd_in = spd_in + 1;"
         self.assertEqual(c_rules.detect_renames(old, new),
                           {'spd_raw': 'spd_in'})
+
+
+    def assert_real(self, old, new):
+        self.assertIsNone(c_rules.detect_renames(old, new), (old, new))
+
+    def test_names_of_other_files_are_never_renamed(self):
+        for old, new in (
+                ('uint8_T sum; sum = 1;', 'uint16_T sum; sum = 1;'),
+                ('static sint16 s;', 'static uint16 s;'),
+                ('real32_T f(real32_T u) {', 'real_T f(real_T u) {'),
+                ('y = (int8_T)u;', 'y = (int16_T)u;'),
+                ('extern uint8 Sig;', 'extern uint32 Sig;'),
+                ('y = rtU.VehSpd;', 'y = rtU.EngSpd;'),
+                ('y = p->VehSpd;', 'y = p->EngSpd;'),
+                ('y = Cal_Kp * u;', 'y = Cal_Ki * u;'),
+                ('extern real_T Cal_Kp; y = Cal_Kp;', 'extern real_T Cal_Ki; y = Cal_Ki;'),
+                ('#include <foo_a.h>', '#include <bar_b.h>'),
+                ('#define GAIN_SRC foo\nx = 1;', '#define GAIN_SRC bar\nx = 1;'),
+                ('typedef struct { real_T VehSpd; } U_T;', 'typedef struct { real_T EngSpd; } U_T;'),
+                ('struct Foo x;', 'struct Bar x;'),
+                ('mask = 0b1010;', 'mask = 0b1011;')):
+            self.assert_real(old, new)
+
+    def test_a_local_that_shares_the_name_of_a_member_is_not_renamed(self):
+        self.assert_real('real_T spd; y = rtU.spd + spd;', 'real_T trq; y = rtU.trq + trq;')
+
+    def test_every_form_of_own_declaration_is_renamed(self):
+        for old in ('static const real_T aa = 1.0; y = aa;',
+                    'real_T zz[2], aa; y = aa;',
+                    'real_T zz[2] = { 1.0, 2.0 }, aa; y = aa;',
+                    'real_T *aa; y = *aa;',
+                    'unsigned long aa; y = aa;',
+                    'struct Foo aa; y = aa;',
+                    'VAR(uint8, AUTOMATIC) aa; y = aa;',
+                    'static P2VAR(uint8, AUTOMATIC, RTE_VAR) aa = 0; y = aa;',
+                    'void f(real_T u, const real_T *aa) { y = *aa; }',
+                    'FUNC(void, CODE) f(VAR(uint8, AUTOMATIC) aa) { y = aa; }',
+                    'void f(void) { for (int32_T aa = 0; aa < 3; aa++) { y += aa; } }'):
+            new = old.replace('aa', 'bb')
+            self.assertEqual(c_rules.detect_renames(old, new), {'aa': 'bb'}, old)
 
 
 class TestAutogenNames(unittest.TestCase):
@@ -314,6 +354,24 @@ class TestArxml(unittest.TestCase):
         s = arxml_rules.strip_descriptions(src)
         self.assertNotIn('Speed sensor', s)
         self.assertNotIn('How it works', s)
+
+    def test_an_empty_element_never_swallows_what_follows(self):
+        # "<DESC />" is complete: it must not run on to the next </DESC>
+        for tag in ('DESC', 'LONG-NAME', 'INTRODUCTION', 'ADMIN-DATA'):
+            for empty in ('<{}/>', '<{} />', '<{}\n/>', '<{} S="a/b" />', '<{} S="x"/>'):
+                src = (empty.format(tag) + '<CATEGORY>VALUE</CATEGORY>'
+                       '<{0}>text</{0}><X/>'.format(tag))
+                s = arxml_rules.arxml_shadow(src)
+                self.assertIn('<CATEGORY>VALUE</CATEGORY>', s, src)
+                self.assertIn('<X/>', s, src)
+                self.assertNotIn(tag, s, src)
+                self.assertNotIn('text', s, src)
+
+    def test_an_element_with_attributes_is_still_blanked(self):
+        for tag in ('DESC', 'LONG-NAME', 'INTRODUCTION', 'ADMIN-DATA'):
+            for start in ('<{}>', '<{} >', '<{} S="a/b">', '<{} S="x" >'):
+                src = '<A/>' + start.format(tag) + 'text</{}><B/>'.format(tag)
+                self.assertEqual(arxml_rules.arxml_shadow(src).split(), ['<A/>', '<B/>'], src)
 
     def test_description_does_not_touch_similarly_named_tags(self):
         # anchored: the tag must end right after the name

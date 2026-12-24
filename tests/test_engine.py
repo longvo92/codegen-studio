@@ -186,6 +186,20 @@ class TestComparePair(unittest.TestCase):
         r = compare_pair(old, new, 'f.arxml')
         self.assertEqual(r['status'], 'real-change')
 
+    def test_arxml_change_after_an_empty_desc_is_real(self):
+        old = ('<A>\n<B>\n<DESC />\n<CATEGORY>VALUE</CATEGORY>\n</B>\n'
+               '<B>\n<DESC>x</DESC>\n</B>\n</A>\n')
+        r = compare_pair(old, old.replace('VALUE', 'STRUCTURE'), 'f.arxml')
+        self.assertEqual(r['status'], 'real-change')
+
+    def test_c_swap_of_a_name_from_another_file_is_real(self):
+        body = 'void f(void)\n{\n  uint8_T sum;\n  sum = rtU.VehSpd * Cal_Kp;\n  g(sum);\n}\n'
+        for old_name, new_name in (('uint8_T', 'uint16_T'), ('VehSpd', 'EngSpd'), ('Cal_Kp', 'Cal_Ki')):
+            r = compare_pair(body, body.replace(old_name, new_name), 'M.c')
+            self.assertEqual(r['status'], 'real-change', new_name)
+        r = compare_pair(body, body.replace('sum', 'total'), 'M.c')
+        self.assertEqual(r['status'], 'ignorable-only')
+
     def test_arxml_real(self):
         old = '<A UUID="1">\n<SHORT-NAME>Speed</SHORT-NAME>\n</A>\n'
         new = '<A UUID="2">\n<SHORT-NAME>Velocity</SHORT-NAME>\n</A>\n'

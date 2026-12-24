@@ -15,7 +15,11 @@ import xml.etree.ElementTree as ET
 from .c_rules import collapse_ws
 
 XML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
-ADMIN_DATA_RE = re.compile(r'<ADMIN-DATA(?:\s[^>]*)?>.*?</ADMIN-DATA>|<ADMIN-DATA\s*/>', re.S)
+# An element with its content, or an empty one. The opening tag must not match
+# "<DESC />": it would then run on to the closing tag of a LATER element and
+# blank every real change in between.
+_ELEMENT = r'<{t}(?:\s[^>]*)?/>|<{t}(?:\s(?:[^>]*[^>/])?)?>.*?</{t}>'
+ADMIN_DATA_RE = re.compile(_ELEMENT.format(t='ADMIN-DATA'), re.S)
 UUID_RE = re.compile(r'\bUUID\s*=\s*"[^"]*"')
 DATE_RE = re.compile(r'<DATE(?:\s[^>]*)?>[^<]*</DATE>', re.S)
 # <SW-VERSION>1.2.3</SW-VERSION> -- a version stamp bumped on every regenerate,
@@ -38,8 +42,7 @@ DOC_TAGS = ('DESC', 'LONG-NAME', 'INTRODUCTION')
 # Anchored the same way as SW_VERSION_RE: the tag has to end right after the
 # name, so <DESCRIPTION> and <LONG-NAME-1> are left alone. Non-greedy, and
 # nested prose cannot occur, so the first close tag is the right one.
-DOC_RE = re.compile('|'.join(
-    r'<{t}(?:\s[^>]*)?>.*?</{t}>|<{t}\s*/>'.format(t=t) for t in DOC_TAGS), re.S)
+DOC_RE = re.compile('|'.join(_ELEMENT.format(t=t) for t in DOC_TAGS), re.S)
 
 
 def _blank_keep_newlines(match):

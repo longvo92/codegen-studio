@@ -144,7 +144,7 @@ A rule must explain the whole difference; anything left remains real.
 | Kind | Supported noise |
 |---|---|
 | Comment | C/C++, A2L, XML, Python and YAML comments |
-| Rename | Verified one-to-one generated identifier renames |
+| Rename | Verified one-to-one renames of variables and parameters the file declares itself, and of generated names. Another type, struct member, extern object, macro or include is a real change |
 | Reorder | Side-effect-free scalar assignments with dependencies preserved |
 | XML metadata | `UUID`, `ADMIN-DATA`, `DATE`, `SW-VERSION`, `DESC`, `LONG-NAME`, `INTRODUCTION` |
 | Whitespace | Layout outside literals, line endings and BOM; Python/YAML indentation stays significant |
