@@ -5,6 +5,8 @@ All notable changes to this project are documented here. Versions follow
 
 ## Unreleased
 
+## [7.0.0] — 2026-12-30
+
 ### Added
 
 - The desktop toolbar puts **Open**, **Run**, **Export report** and **Settings** in both views. **Ctrl+L** focuses the active filter. Code Check shows the full selected problem below the table in both light and dark themes.
@@ -25,6 +27,8 @@ All notable changes to this project are documented here. Versions follow
 - A terminal compare that is interrupted (Ctrl+C) or crashes with an unexpected exception now exits 2 ("incomplete"), in the frozen exe and under `python -m compare_tool`; before, a crash exited 1 and Ctrl+C exited 1 (frozen exe) or with the interpreter's signal status (`python -m`). Interrupts print `!! interrupted: compare incomplete`; crashes print the traceback. The viewer is unchanged.
 
 ### If you script this tool
+
+- **Breaking change for report consumers.** Match `codegen-studio` instead of `codegen-compare-tool` in JSON and SARIF. The CLI command remains `compare-tool`.
 
 - `scanner.scan()` now defaults to `workers=1` (one process). `workers=None` (which meant "configured") is now a `ValueError`. A script that wants worker processes passes `workers=scanner.configured_workers()` and, because workers are started with `spawn`, must guard its entry point with `if __name__ == "__main__":`; without the guard each worker re-runs the script. The command line and the viewer are unchanged.
 - `scan(diagnostics=[])` appends a `PoolOutcome(workers, redone, failure)`. Scripts that parse `--no-report` output see one new line, `Workers: <N>, redone in-process: <K>`, after `Paths:`, and a possible `warning: worker processes failed ...` line on stderr; the exit code is unaffected.
