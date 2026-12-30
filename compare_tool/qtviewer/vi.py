@@ -1,6 +1,10 @@
 """Vietnamese GUI catalog. English source strings double as translation keys."""
 
 VI = {
+    'Check generated code': 'Kiểm tra code đã sinh',
+    'Open CURRENT for Code Check. Add a BASELINE to compare changes.':
+        'Mở CURRENT để chạy Code Check. Thêm BASELINE để so sánh thay đổi.',
+    'No files to compare': 'Không có tệp để so sánh',
     'Type': 'Loại',
     'codegen error': 'lỗi codegen',
     'rule violation': 'vi phạm rule',
@@ -460,8 +464,9 @@ VI = {
     'Run': 'Chạy',
     'Run Code Check again, and Compare when two sources are open.':
         'Chạy lại Code Check, và So sánh khi đã mở hai nguồn.',
-    'Open a folder or ZIP (File menu, or drop it here) to check it.':
-        'Mở thư mục hoặc ZIP (menu File, hoặc thả vào đây) để kiểm tra.',
+    'Drop a folder or ZIP here, or use Ctrl+O.': 'Thả thư mục hoặc ZIP vào đây hoặc nhấn Ctrl+O.',
+    'No matching results. Check the filters or Show ignored.':
+        'Không có kết quả phù hợp. Kiểm tra bộ lọc hoặc bật Hiện mục bỏ qua.',
     'Suggested fix': 'Đề xuất sửa',
     'Auto Fix ({})': 'Auto Fix ({})',
     'Fix every codegen error at once, then check again.':

@@ -9,7 +9,7 @@ from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFontDatabase, QIcon, QTextCursor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QPlainTextEdit, QProgressBar,
-                               QPushButton, QTreeWidget,
+                               QPushButton, QStackedWidget, QStyledItemDelegate, QToolButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import config as app_config
@@ -44,6 +44,14 @@ CHECK_KEYS = frozenset({'result', 'type', 'file', 'path', 'ext'})
 _COLUMNS = ['Result', 'Type', 'Problem', 'Location']
 
 
+class _LocationDelegate(QStyledItemDelegate):
+    """Keep the filename and line visible when the path is long."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.textElideMode = Qt.ElideMiddle
+
+
 @dataclass(frozen=True)
 class CheckContext:
     source: str
@@ -66,7 +74,7 @@ class CodeCheckPage(QWidget):
         # the ``code_check`` section of the settings in use: scope and policy
         self.check_settings = check_settings or (lambda: app_config.defaults()['code_check'])
         self._status_text = 'NOT RUN'
-        self._summary_text = 'Open a folder or ZIP (File menu, or drop it here) to check it.'
+        self._summary_text = 'Drop a folder or ZIP here, or use Ctrl+O.'
         self._count_text = 'No results yet'
         self._source_message = ''
         self._result_path = ''
@@ -122,12 +130,33 @@ class CodeCheckPage(QWidget):
         summary_row.addWidget(self.status, 0, Qt.AlignTop)
         layout.addLayout(summary_row)
         self.result_source = QLabel()
+        self.result_source.setObjectName('resultSource')
+        self.result_source.setMinimumWidth(1)
         self.result_source.setTextFormat(Qt.PlainText)
         self.result_source.setWordWrap(True)
         self.result_source.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.result_source.hide()
         layout.addWidget(self.result_source)
-        findings = QWidget()
+        self.landing = QWidget()
+        welcome = QVBoxLayout(self.landing)
+        welcome.setSpacing(12)
+        welcome.addStretch()
+        heading = self._text.widget(QLabel, 'Check generated code')
+        heading.setObjectName('welcomeTitle')
+        welcome.addWidget(heading, 0, Qt.AlignHCenter)
+        hint = self._text.widget(QLabel, 'Open CURRENT for Code Check. Add a BASELINE to compare changes.')
+        hint.setAlignment(Qt.AlignCenter)
+        hint.setWordWrap(True)
+        welcome.addWidget(hint)
+        self.open_button = QToolButton()
+        self.open_button.setObjectName('startReview')
+        self.open_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.open_button.setFocusPolicy(Qt.StrongFocus)
+        welcome.addWidget(self.open_button, 0, Qt.AlignHCenter)
+        welcome.addStretch()
+        layout.addWidget(self.landing, 1)
+        findings = self.results_panel = QWidget()
+        findings.hide()
         finding_layout = QVBoxLayout(findings)
         finding_layout.setContentsMargins(0, 8, 0, 0)
         filters = QHBoxLayout()
@@ -154,7 +183,7 @@ class CodeCheckPage(QWidget):
         filters.addWidget(self.search, 1)
         filters.addWidget(self.show_ignored)
         self.visible_count = QLabel(self._text(self._count_text))
-        filters.addWidget(self.visible_count)
+        self.visible_count.setObjectName('filterCount')
         # the whole repair: one button that fixes every codegen error at once,
         # and one that reverts the last such write of this session
         self.auto_fix_button = QPushButton()
@@ -175,19 +204,39 @@ class CodeCheckPage(QWidget):
         fix_row = QHBoxLayout()
         fix_row.addWidget(self.auto_fix_button)
         fix_row.addWidget(self.undo_button)
-        fix_row.addWidget(self.fix_status, 1)
-        fix_row.addStretch()   # buttons keep their size while the status is hidden
-        finding_layout.addLayout(fix_row)
+        fix_row.addStretch()
+        fix_row.addWidget(self.visible_count, 0, Qt.AlignRight)
         self.findings = QTreeWidget()
+        self.findings.setItemDelegateForColumn(3, _LocationDelegate(self.findings))
         self._text.bind_labels(self.findings.setHeaderLabels, _COLUMNS)
         self.findings.setRootIsDecorated(False)
         self.findings.setAlternatingRowColors(True)
         self.findings.setUniformRowHeights(True)
         self.findings.header().setSectionResizeMode(QHeaderView.Interactive)
-        for col, width in enumerate((110, 130, 420, 220)):
+        self.findings.header().setStretchLastSection(False)
+        self.findings.header().setSectionResizeMode(2, QHeaderView.Stretch)
+        for col, width in ((0, 94), (1, 112), (3, 148)):
             self.findings.setColumnWidth(col, width)
         self.findings.itemSelectionChanged.connect(self._select_finding)
-        finding_layout.addWidget(self.findings, 1)
+        self.result_stack = QStackedWidget()
+        self.result_stack.addWidget(self.findings)
+        self.notice = QLabel()
+        self.notice.setObjectName('resultsNotice')
+        self.notice.setAlignment(Qt.AlignCenter)
+        self.notice.setWordWrap(True)
+        self.notice.setTextFormat(Qt.PlainText)
+        self.result_stack.addWidget(self.notice)
+        finding_layout.addWidget(self.result_stack, 1)
+        self.problem = QLabel()
+        self.problem.setObjectName('selectedProblem')
+        self.problem.setTextFormat(Qt.PlainText)
+        self.problem.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.problem.setWordWrap(True)
+        self.problem.setMinimumWidth(1)
+        self.problem.hide()
+        finding_layout.addWidget(self.problem)
+        finding_layout.addWidget(self.fix_status)
+        finding_layout.addLayout(fix_row)
         layout.addWidget(findings, 1)
 
         # the code at the selected result; its reason is the row's tooltip
@@ -195,7 +244,8 @@ class CodeCheckPage(QWidget):
         self.evidence_panel.setObjectName('checkEvidence')
         source_layout = QVBoxLayout(self.evidence_panel)
         source_layout.setContentsMargins(0, 0, 0, 0)
-        self.source_location = QLabel(self._text('Source'))
+        self.source_location = QLabel()
+        self.source_location.hide()
         self.source_location.setTextFormat(Qt.PlainText)
         self.source_location.setWordWrap(True)
         self.source_location.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -280,6 +330,10 @@ class CodeCheckPage(QWidget):
         if config is None:
             config = deepcopy(self.check_settings()['policy'])
         self.cleanup()
+        self.landing.hide()
+        self.problem.hide()
+        self.results_panel.show()
+        self.show_ignored.setEnabled(False)
         if baseline is None:
             self._fix_message = ''   # a new check, not the recheck after a write
         self.context = context
@@ -333,6 +387,7 @@ class CodeCheckPage(QWidget):
 
     def _done(self, check, root):
         self.check, self.root = check, Path(root)
+        self.show_ignored.setEnabled(True)
         status = check.status
         role = {'FAIL': 'state-error', 'INCOMPLETE': 'state-error', 'NOT CHECKED': 'fg-dim'}
         self._set_status(status, role.get(status, 'state-ready'))
@@ -392,6 +447,12 @@ class CodeCheckPage(QWidget):
     def _set_count(self, message):
         self._count_text = message
         self.visible_count.setText(self._text(message))
+        has_rows = bool(self.findings.topLevelItemCount())
+        self.result_stack.setCurrentWidget(self.findings if has_rows else self.notice)
+        self.visible_count.setVisible(bool(self._rows))
+        if not has_rows:
+            self.notice.setText(self._text('No matching results. Check the filters or Show ignored.')
+                                if self._rows else self._text(message))
 
     @staticmethod
     def _set_text_preserve_scroll(widget, text):
@@ -415,10 +476,8 @@ class CodeCheckPage(QWidget):
         self._set_coverage_tooltip(self.check)
         if self.check is not None:
             self._filter_rows()   # columns and tooltips carry translated text
-        if not self.source_location.toolTip():
-            self.source_location.setText(tr('Source'))
-            if self._source_message:
-                self._set_text_preserve_scroll(self.source_preview, tr(self._source_message))
+        if not self.source_location.toolTip() and self._source_message:
+            self._set_text_preserve_scroll(self.source_preview, tr(self._source_message))
 
     def _columns(self, severity, finding):
         tr = self._text
@@ -534,6 +593,8 @@ class CodeCheckPage(QWidget):
 
     def _select_finding(self):
         item = self.findings.currentItem()
+        self.problem.setVisible(item is not None)
+        self.problem.setText(item.text(2) if item else '')
         if item is None:
             return
         severity, finding = self._rows[item.data(0, Qt.UserRole)]
@@ -552,6 +613,7 @@ class CodeCheckPage(QWidget):
             source = read_text(path)
             line = call.line if call else 1
             self.source_location.setText('{}:{}'.format(rel, line) if call else rel)
+            self.source_location.show()
             self.source_location.setToolTip(str(path))
             self.source_highlighter.configure(language_for(rel), repaint=False)
             self.source_preview.setPlainText(source)
@@ -756,7 +818,8 @@ class CodeCheckPage(QWidget):
     def _clear_source(self, message=''):
         self.source_highlighter.configure(None, repaint=False)
         self._source_message = message
-        self.source_location.setText(self._text('Source'))
+        self.source_location.clear()
+        self.source_location.hide()
         self.source_location.setToolTip('')
         self.source_preview.setPlainText(self._text(message))
         self.source_preview.set_numbers([])
@@ -771,20 +834,20 @@ class CodeCheckPage(QWidget):
     def apply_theme(self):
         self.source_preview.apply_theme()
         self.source_highlighter.apply_theme()
-        # the run button lives in the docked setup panel, outside this page
-        self.setStyleSheet(self._status_qss())
+        self.status.setStyleSheet(self._status_qss())
         self._paint_findings()
 
     def _status_qss(self):
-        return ('QLabel#checkStatus {color:%s; background:%s; padding:7px 14px; '
-                          'border-radius:4px; font-weight:bold;} '
-                          'QPushButton#runCodeCheck {background:%s; color:%s; border:1px solid %s; '
-                          'border-radius:4px; padding:10px; font-weight:bold;} '
-                          'QPushButton#runCodeCheck:disabled {background:%s; color:%s;}' % (
-                              theme.c(self._status_role), theme.c('panel-3'),
-                              theme.c('chrome-checked-bg'), theme.c('chrome-checked-fg'),
-                              theme.c('chrome-checked-bg'),
-                              theme.c('panel-3'), theme.c('fg-muted')))
+        dark = theme.current() == 'dark'
+        colors = {
+            'FAIL': ('#ffaaa7', '#52292f') if dark else ('#ac202c', '#ffe4e7'),
+            'INCOMPLETE': ('#ffd380', '#493619') if dark else ('#854308', '#ffefca'),
+            'PASS': ('#88e2ba', '#163f35') if dark else ('#116345', '#d9f5e9'),
+            'RUNNING': ('#c0cbff', '#31385e') if dark else ('#3849aa', '#e3e8ff'),
+        }
+        fg, bg = colors.get(self._status_text, (theme.c(self._status_role), theme.c('panel-3')))
+        return ('color:%s; background:%s; padding:5px 12px; '
+                'border-radius:5px; font-weight:bold;' % (fg, bg))
 
     def _paint_findings(self):
         for i in range(self.findings.topLevelItemCount()):
