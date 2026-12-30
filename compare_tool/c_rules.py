@@ -88,6 +88,9 @@ _NOT_A_DECLARATION = frozenset("""
     continue sizeof
 """.split())
 _TAG_KEYWORDS = frozenset(('struct', 'union', 'enum'))
+_BUILTIN_TYPES = frozenset('char double float int long short signed unsigned void '
+                           '_Bool _Complex _Imaginary bool'.split())
+_TYPE_WORDS = _BUILTIN_TYPES | _QUALIFIERS
 _DECLARATOR_END = frozenset(';=[,:)')
 
 
@@ -102,13 +105,14 @@ def _close_paren(toks, i):
     return i
 
 
-def _declared_in(toks, params=False):
+def _declared_in(toks, params=False, *, block=False):
     """Object and parameter names declared by one statement (its tokens
     without the closing ``;``). Anything not recognised declares nothing:
     a missed name only means its rename is reported as a real change."""
     names = set()
     if toks[:2] == ['for', '(']:
         toks = toks[2:]
+        block = True
     if not toks or toks[0] in _NOT_A_DECLARATION:
         return names
     i = 0
@@ -118,10 +122,16 @@ def _declared_in(toks, params=False):
         i = _close_paren(toks, i + 1)
     elif i < len(toks) and toks[i] in _TAG_KEYWORDS:
         i += 2
-    elif i < len(toks) and toks[i] in C_KEYWORDS:
-        while i < len(toks) and toks[i] in C_KEYWORDS:
+    elif i < len(toks) and toks[i] in _BUILTIN_TYPES:
+        while i < len(toks) and toks[i] in _TYPE_WORDS:
             i += 1
     elif i < len(toks) and is_identifier(toks[i]):
+        # In a block, an unqualified T *p can equally be multiplication.
+        # Without typedef resolution it proves ownership of neither p nor
+        # subsequent comma operands. File scope and parameters cannot be
+        # expression statements.
+        if block and not i and toks[1:2] == ['*']:
+            return names
         i += 1
     else:
         return names
@@ -200,7 +210,7 @@ def _own_names(shadow):
         if members and members[-1]:
             foreign.update(statement)
         else:
-            names |= _declared_in(statement)
+            names |= _declared_in(statement, block=bool(members))
             if statement[:1] == ['extern']:
                 foreign.update(t for t, after in zip(statement, statement[1:] + [';'])
                                if after in _DECLARATOR_END and after != ')')

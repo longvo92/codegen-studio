@@ -192,6 +192,18 @@ class TestComparePair(unittest.TestCase):
         r = compare_pair(old, old.replace('VALUE', 'STRUCTURE'), 'f.arxml')
         self.assertEqual(r['status'], 'real-change')
 
+    def test_multiplication_is_not_evidence_of_a_local_pointer(self):
+        for stmt in ('x * Cal_Kp;', 'x **Cal_Kp;', 'x * Cal_Kp, z;', 'NULL * Cal_Kp;',
+                     'for (x * Cal_Kp; i; --i) {}'):
+            old = 'void f(void) { ' + stmt + ' y = Cal_Kp; }'
+            with self.subTest(stmt=stmt):
+                self.assertEqual(compare_pair(old, old.replace('Cal_Kp', 'Cal_Ki'),
+                                              'M.c')['status'], 'real-change')
+        for decl in ('int *tmp', 'const real_T *tmp', 'VAR(real_T, AUTOMATIC) *tmp'):
+            old = 'void f(void) { ' + decl + '; y = *tmp; }'
+            self.assertEqual(compare_pair(old, old.replace('tmp', 'buf'), 'M.c')['status'],
+                             'ignorable-only', decl)
+
     def test_c_swap_of_a_name_from_another_file_is_real(self):
         body = 'void f(void)\n{\n  uint8_T sum;\n  sum = rtU.VehSpd * Cal_Kp;\n  g(sum);\n}\n'
         for old_name, new_name in (('uint8_T', 'uint16_T'), ('VehSpd', 'EngSpd'), ('Cal_Kp', 'Cal_Ki')):
