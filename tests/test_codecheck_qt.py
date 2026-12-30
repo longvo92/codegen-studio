@@ -249,6 +249,28 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertEqual((self.page.check.checked_calls, self.page.check.rte_calls_detected), (1, 1))
         self.assertIn('No findings', self.page.visible_count.text())
 
+    def test_empty_compare_finishes_without_a_clean_verdict(self):
+        self.win.views.setCurrentIndex(1)
+        self.win._set_state('busy', 'Scanning…')
+        self.win._on_done({})
+        self.assertEqual(self.win._state, ('idle', 'No files to compare'))
+        self.assertFalse(self.win.act_export.isEnabled())
+        self.assertFalse(self.win.progress.isVisible())
+
+    def test_filter_shortcut_targets_active_workspace(self):
+        self.assertTrue(self.page.landing.isVisible())
+        self.run_check()
+        self.assertFalse(self.page.landing.isVisible())
+        self.page.search.setText('rule')
+        self.win._focus_filter()
+        self.assertEqual(self.page.search.selectedText(), 'rule')
+        self.win.views.setCurrentIndex(1)
+        self.win.files_dock.hide()
+        self.win.filter_edit.setText('*.c')
+        self.win._focus_filter()
+        self.assertTrue(self.win.files_dock.isVisible())
+        self.assertEqual(self.win.filter_edit.selectedText(), '*.c')
+
     def test_failed_finding_filter_source_and_stale_inputs(self):
         self.code.write_text('void Ctrl_Step(void) { Rte_Write_Speed_Value(); }', encoding='utf-8')
         self.run_check()
@@ -256,6 +278,7 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.page.search.setText('ACCESS_MODE_MISMATCH')
         self.assertEqual(self.page.findings.topLevelItemCount(), 1)
         self.assertIn('Rte_Write_Speed_Value', self.page.selected_reason())
+        self.assertIn('Rte_Write_Speed_Value', self.page.problem.text())
         # the same type wording as the terminal, never the raw category key
         self.assertIn('Type: codegen error', self.page.selected_reason())
         self.assertNotIn('Category:', self.page.selected_reason())
@@ -264,6 +287,8 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
         self.assertEqual(self.page.source_location.text(), 'Ctrl.c:1')
         check = self.page.check
         self.page.severity.setCurrentText('WARN')
+        self.assertFalse(self.page.problem.isVisible())
+        self.assertTrue(self.page.notice.isVisible())
         self.assertEqual(self.page.findings.topLevelItemCount(), 0)
         self.assertIs(self.page.check, check)
         self.assertEqual(self.page.status.text(), 'FAIL')
@@ -753,12 +778,14 @@ float32* Rte_Pim_Ctrl_Buffer(void) { return &Rte_Pim_Ctrl_Buffer_data; }
                           self.win._rules_action])
         self.assertFalse(self.win._rules_action.isVisible())
         self.assertTrue(self.win.compare_toolbar.isVisible())
-        # Open folders, Git compare and Export live in the File menu only
+        # Share the menu actions and their enabled state across both views.
         toolbars = self.win.findChildren(QToolBar)
         self.assertEqual(set(toolbars), {self.win.view_bar, self.win.compare_toolbar})
         self.assertEqual(self.win.view_bar.actions()[0].defaultWidget(), self.win.view_tabs)
-        for action in (self.win.act_open, self.win.act_git, self.win.act_export):
-            self.assertEqual([w for w in action.associatedObjects() if isinstance(w, QToolBar)], [])
+        for action in (self.win.act_open, self.win.act_run, self.win.act_export, self.win.act_settings):
+            self.assertEqual(self.win.view_bar.actions().count(action), 1)
+        self.assertNotIn(self.win.act_git, self.win.view_bar.actions())
+        self.assertIs(self.win.code_check.open_button.defaultAction(), self.win.act_open)
         # Settings and Help live in the menu bar, not in a corner of the tabs
         self.assertIsNone(getattr(self.win, "modes", None))  # one workspace: no tab widget
         self.assertTrue(self.win.menuBar().isVisible())

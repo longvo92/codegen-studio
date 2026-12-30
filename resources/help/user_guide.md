@@ -19,7 +19,7 @@ bar, with **View** or with **Ctrl+1** (Code Check) and **Ctrl+2** (Compare).
 Code Check validates one CURRENT snapshot; no BASELINE is needed. Opening two folders, or a Git
 compare, checks CURRENT too and shows the findings first. **Run** (**F5**) checks again.
 
-Each finding row has four columns: **Result**, **Type**, **Problem** and **Location** (`file:line`).
+Select a finding to read the full **Problem** below the table and inspect its **Location** in **Source**.
 
 | Type | Meaning | What to do |
 |---|---|---|
@@ -121,6 +121,7 @@ and the file says so in its header.
 | Shortcut | Action |
 |---|---|
 | **Ctrl+O** / **Ctrl+G** | Open / Git compare |
+| **Ctrl+L** | Focus the filter for Code Check or Files |
 | **F5** | Run: check again, and compare again when two sources are open |
 | **Ctrl+1** / **Ctrl+2** | Code Check / Compare view |
 | **F7** / **F8** | Previous / next change across files |

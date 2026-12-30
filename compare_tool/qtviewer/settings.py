@@ -150,6 +150,7 @@ class SettingsDialog(QDialog):
 
         self.buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         self.buttons.button(QDialogButtonBox.Save).setText(tr('Save'))
+        self.buttons.button(QDialogButtonBox.Save).setObjectName('primary')
         self.buttons.button(QDialogButtonBox.Cancel).setText(tr('Cancel'))
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)

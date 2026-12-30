@@ -21,7 +21,7 @@ from PySide6.QtGui import QAction, QActionGroup, QBrush, QColor, QDesktopService
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog,
                                QHeaderView, QLabel, QLineEdit,
                                QMenu, QMessageBox,
-                               QDockWidget, QProgressBar, QStackedWidget, QStyle,
+                               QDockWidget, QProgressBar, QSizePolicy, QStackedWidget, QStyle,
                                QTabBar, QToolBar, QToolButton, QTreeWidget, QTreeWidgetItem,
                                QTreeWidgetItemIterator,
                                QVBoxLayout, QWidget)
@@ -40,7 +40,7 @@ from .dialogs import show_about, show_release_notes, show_user_guide
 from .diffpane import DiffPane
 from .i18n import Texts
 from .settings import Preferences, SettingsDialog
-from .icons import ACCENT, TINT, app_icon, icon, std_icon
+from .icons import TINT, app_icon, icon, std_icon
 from .gitpicker import pick_commit, ref_label
 from .pickers import pick_open
 from .shell import AppShell, entry_to_request, request_to_entry
@@ -251,6 +251,11 @@ class MainWindow(AppShell):
         self.view_bar.setFloatable(False)
         self.view_bar.toggleViewAction().setVisible(False)
         self.view_bar.addWidget(self.view_tabs)
+        self.view_bar.setIconSize(QSize(16, 16))
+        self.view_bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.view_bar.addSeparator()
+        self.view_bar.addAction(self.act_open)
+        self.code_check.open_button.setDefaultAction(self.act_open)
         # Run: check the current source again, and compare when two are open
         self.act_run = QAction(self)
         self._text.bind(self.act_run.setText, 'Run')
@@ -259,6 +264,16 @@ class MainWindow(AppShell):
         self.act_run.setShortcut('F5')
         self.act_run.triggered.connect(self._run_all)
         self.view_bar.addAction(self.act_run)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.view_bar.addWidget(spacer)
+        self.view_bar.addAction(self.act_export)
+        self.view_bar.addSeparator()
+        self.view_bar.addAction(self.act_settings)
+        focus_filter = QAction(self)
+        focus_filter.setShortcut('Ctrl+L')
+        focus_filter.triggered.connect(self._focus_filter)
+        self.addAction(focus_filter)
         self.addToolBar(Qt.TopToolBarArea, self.view_bar)
         self._view_index = None
         self._layouts = {i: self.window_state.layouts.get(key)
@@ -317,6 +332,17 @@ class MainWindow(AppShell):
     def _launch_spec(path):
         return sources.path_spec(str(path)) or sources.SourceSpec(sources.FOLDER, str(path))
 
+    def _focus_filter(self):
+        if self.views.currentIndex() == COMPARE_VIEW:
+            self.files_dock.show()
+            self.files_dock.raise_()
+            field = self.filter_edit
+        else:
+            field = self.code_check.search
+        if field.isEnabled():
+            field.setFocus(Qt.ShortcutFocusReason)
+            field.selectAll()
+
     def _switch_workspace(self, index):
         """Bring a view to the front with its own dock layout: the one the
         reviewer left it in this session or last session, else the default."""
@@ -330,6 +356,8 @@ class MainWindow(AppShell):
         with QSignalBlocker(self.view_tabs):
             self.view_tabs.setCurrentIndex(index)
         comparing = index == COMPARE_VIEW
+        self.counts_label.setVisible(comparing)
+        self._set_state(*self._state)
         writing = self._arxml_writing()
         for action in self._source_actions:
             action.setEnabled(not writing)
@@ -404,6 +432,8 @@ class MainWindow(AppShell):
     def _set_state(self, kind, text):
         dot = theme.c(self._STATE_DOT.get(kind, 'state-idle'))
         self._state = (kind, text)
+        self.state_label.setVisible(self.views.currentIndex() == COMPARE_VIEW
+                                    or kind in ('busy', 'error'))
         self.state_label.setText(
             '<span style="color:{}; font-size:15px;">●</span>&nbsp; {}'
             .format(dot, escape(self._text(text))))
@@ -682,14 +712,14 @@ class MainWindow(AppShell):
         for act in (self.act_first, self.act_prev, self.act_next, self.act_last):
             self.diff.nav_actions.addWidget(self._nav_button(act))
 
-        self.act_export = QAction(icon('export', ACCENT), '', self)
+        self.act_export = QAction(icon('export', TINT), '', self)
         self._text.bind(self.act_export.setText, 'Export report…')
         self.act_export.setShortcut('Ctrl+E')
         self.act_export.setEnabled(False)
         self._text.bind(self.act_export.setToolTip,
                         'Write the full HTML report (Ctrl+E) — always the complete scan, never the folded view')
         self.act_export.triggered.connect(self._export_report)
-        self._icon_actions.append((self.act_export, 'export', ACCENT))
+        self._icon_actions.append((self.act_export, 'export', TINT))
 
         self.act_settings = QAction(self)
         self.act_settings.setObjectName('openSettings')
@@ -1303,6 +1333,9 @@ class MainWindow(AppShell):
         self.progress.setValue(1)
         self.progress.setVisible(False)
         self.act_export.setEnabled(bool(results) and not self._arxml_writing())
+        if not results:
+            self._set_state('idle', 'No files to compare')
+            return
         errs = sorted(rel for rel, r in results.items() if r['status'] == 'error')
         if errs:
             shown = ', '.join(errs[:20]) + (' …' if len(errs) > 20 else '')
@@ -1647,14 +1680,43 @@ class MainWindow(AppShell):
 # items would override those verdict colours. Colours are named as theme roles
 # and filled in by apply_theme, so there is one QSS for both schemes.
 _QSS = """
-QTabBar#workspaceModes::tab {{ padding:10px 28px; font-size:13px;
+QTabBar#workspaceModes::tab {{ padding:9px 19px; font-size:13px;
                              font-weight:600; color:{fg-dim}; background:{chrome-bg}; }}
-QTabBar#workspaceModes::tab:selected {{ color:{fg-strong}; background:{panel-3};
+QTabBar#workspaceModes::tab:selected {{ color:{accent-2}; background:{chrome-hover};
                                       border-bottom:3px solid {accent-2}; }}
-QToolBar#viewBar {{ padding:0 6px; spacing:0; }}
+QToolBar#viewBar {{ padding:0 6px; spacing:4px; }}
+QToolBar::separator {{ width:1px; background:{border}; margin:7px 5px; }}
+QLabel#welcomeTitle {{ font-size:20px; font-weight:600; color:{fg-strong}; }}
+QLabel#resultSource, QLabel#fixStatus {{ color:{fg-dim}; }}
+QLabel#resultsNotice {{ background:{code-bg}; color:{fg-dim}; border:1px solid {border};
+                         padding:12px; border-radius:5px; }}
+QLabel#selectedProblem {{ background:{chrome-hover}; color:{fg-strong};
+                          border-left:3px solid {accent-2}; padding:7px 9px; }}
+QToolButton#startReview {{ padding:8px 26px; font-weight:600; border-radius:5px;
+                          border:2px solid transparent; background:{primary}; color:white; }}
+QToolButton#startReview:hover {{ background:{primary-hover}; }}
+QToolButton#startReview:focus {{ border-color:{fg-strong}; }}
+QPushButton, QDialog QToolButton#recentSource, QComboBox {{
+    background:{code-bg}; color:{fg}; border:1px solid {border};
+    padding:5px 10px; border-radius:4px; }}
+QDialog QToolButton#recentSource {{ padding-right:17px; }}
+QPushButton:hover, QComboBox:hover, QDialog QToolButton#recentSource:hover {{
+    background:{chrome-hover}; border-color:{accent-2}; }}
+QPushButton:pressed {{ background:{chrome-pressed}; }}
+QPushButton:focus, QComboBox:focus, QTreeWidget:focus {{ border:1px solid {accent-2}; }}
+QPushButton#primary:enabled {{ background:{primary}; color:white; border-color:{primary}; }}
+QPushButton#primary:hover {{ background:{primary-hover}; }}
+QPushButton:disabled, QComboBox:disabled, QLineEdit:disabled {{
+    background:{chrome-disabled-bg}; color:{chrome-disabled-fg}; border-color:{border}; }}
+QComboBox {{ padding-right:22px; }}
+QGroupBox {{ border:1px solid {border}; border-radius:5px; margin-top:10px; padding-top:8px; }}
+QGroupBox::title {{ subcontrol-origin:margin; left:8px; padding:0 4px; color:{fg-strong}; }}
+QTabWidget::pane {{ border:1px solid {border}; }}
+QTabWidget QTabBar::tab {{ padding:6px 12px; color:{fg-dim}; border-bottom:2px solid transparent; }}
+QTabWidget QTabBar::tab:selected {{ color:{accent-2}; border-color:{accent-2}; background:{chrome-hover}; }}
 QLabel#filterProblems {{ color:{state-error}; }}
 QLabel#filterCount {{ color:{fg-muted}; }}
-QDockWidget {{ color:{header-fg}; font-size:11px; font-weight:bold; }}
+QDockWidget {{ color:{header-fg}; font-size:12px; font-weight:600; }}
 QDockWidget::title {{ background:{chrome-bar-bg}; padding:5px 8px; text-align:left;
                      border-top:1px solid {border}; }}
 QMainWindow::separator {{ background:{border}; width:3px; height:3px; }}
@@ -1680,10 +1742,11 @@ QToolBar QToolButton:pressed {{ background:{chrome-pressed}; }}
 QToolBar QToolButton:checked {{ background:{chrome-checked-bg};
                 color:{chrome-checked-fg}; }}
 QToolBar QToolButton:checked:hover {{ background:{chrome-checked-hover}; }}
+QToolBar QToolButton:disabled {{ color:{chrome-disabled-fg}; }}
 QTreeWidget {{ border:1px solid {border}; border-radius:6px; }}
-QTreeWidget::item {{ padding:2px 0; }}
+QTreeWidget::item {{ padding:3px 0; }}
 QTreeWidget::item:selected {{ background:{tree-selected}; }}
-QHeaderView::section {{ background:{header-bg}; color:{header-fg}; border:0;
+QHeaderView::section {{ background:{header-bg}; color:{header-fg}; border:0; font-weight:600;
                        border-right:1px solid {border}; padding:4px 6px; }}
 QLineEdit {{ background:{code-bg}; border:1px solid {border}; border-radius:6px;
             padding:5px 8px; }}
@@ -1717,6 +1780,28 @@ QAbstractScrollArea::corner {{ background:transparent; }}
 """
 
 
+# Desktop chrome only. Diff syntax and the exported report use theme.py.
+_CHROME = {
+    'light': {
+        'bg': '#f5f7fb', 'fg': '#26334a', 'fg-dim': '#506079', 'fg-muted': '#52627b',
+        'chrome-bg': '#ffffff', 'chrome-bar-bg': '#e9eef6', 'chrome-hover': '#e9edff',
+        'chrome-pressed': '#dce2fc', 'border': '#cbd4e2', 'header-bg': '#edf1f8',
+        'header-fg': '#394761', 'accent-2': '#404fb5', 'icon-tint': '#32405b',
+        'tree-selected': '#dfe6ff', 'chrome-disabled-bg': '#eef1f6',
+        'chrome-disabled-fg': '#79859a', 'chrome-checked-bg': '#4656bc',
+        'chrome-checked-hover': '#3545a6', 'primary': '#4656bc', 'primary-hover': '#3545a6',
+    },
+    'dark': {
+        'bg': '#1b1e25', 'fg': '#e1e6f1', 'fg-dim': '#b2bed1', 'fg-muted': '#acb7cb',
+        'chrome-bg': '#232732', 'chrome-bar-bg': '#292f3b', 'chrome-hover': '#333c58',
+        'chrome-pressed': '#414c6b', 'border': '#414b5c', 'header-bg': '#2b3140',
+        'header-fg': '#d3dcee', 'accent-2': '#afbcff', 'icon-tint': '#dce3f4',
+        'tree-selected': '#39466f', 'chrome-disabled-bg': '#282e39',
+        'chrome-disabled-fg': '#8993a5', 'primary': '#5062cc', 'primary-hover': '#4255bb',
+    },
+}
+
+
 def apply_theme(app):
     """Palette and stylesheet for the whole application, in the current theme.
 
@@ -1729,8 +1814,8 @@ def apply_theme(app):
     if app.style().objectName().lower() != 'fusion':
         app.setStyle('Fusion')
     p = QPalette()
-    bg, base, text = (QColor(theme.c('bg')), QColor(theme.c('code-bg')),
-                      QColor(theme.c('fg')))
+    colors = {**theme.palette(), **_CHROME[theme.current()]}
+    bg, base, text = (QColor(colors['bg']), QColor(colors['code-bg']), QColor(colors['fg']))
     p.setColor(QPalette.Window, bg)
     p.setColor(QPalette.Base, base)
     p.setColor(QPalette.AlternateBase, bg)
@@ -1740,13 +1825,15 @@ def apply_theme(app):
     p.setColor(QPalette.ButtonText, text)
     p.setColor(QPalette.ToolTipBase, base)
     p.setColor(QPalette.ToolTipText, text)
-    p.setColor(QPalette.Highlight, QColor(theme.c('tree-selected')))
+    p.setColor(QPalette.Highlight, QColor(colors['tree-selected']))
     p.setColor(QPalette.HighlightedText, QColor(theme.c('fg-strong')))
     # the filter boxes' placeholders: Fusion fades them so far they
     # are barely legible, so set an explicit, readable grey
-    p.setColor(QPalette.PlaceholderText, QColor(theme.c('st-ign')))
+    p.setColor(QPalette.PlaceholderText, QColor(colors['fg-muted']))
+    for role in (QPalette.Text, QPalette.ButtonText, QPalette.WindowText):
+        p.setColor(QPalette.Disabled, role, QColor(colors['chrome-disabled-fg']))
     app.setPalette(p)
-    app.setStyleSheet(_QSS.format(**theme.palette()))
+    app.setStyleSheet(_QSS.format(**colors))
     app.setProperty('codegenTheme', theme.current())
 
 

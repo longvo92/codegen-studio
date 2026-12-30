@@ -19,7 +19,7 @@ chỗ code C và ARXML không khớp. **Auto Fix** sửa các khai báo ARXML c�
 Code Check kiểm tra một bản CURRENT, không cần BASELINE. Mở hai thư mục hoặc So sánh với Git cũng kiểm
 tra CURRENT và hiện finding trước. **Chạy** (**F5**) kiểm tra lại.
 
-Mỗi dòng có bốn cột: **Kết quả**, **Loại**, **Lỗi** và **Vị trí** (`file:line`).
+Chọn một finding để đọc đầy đủ nội dung **Lỗi** dưới bảng và xem **Vị trí** trong **Source**.
 
 | Loại | Ý nghĩa | Cần làm |
 |---|---|---|
@@ -120,6 +120,7 @@ phần đầu file có ghi chú.
 | Phím tắt | Tác vụ |
 |---|---|
 | **Ctrl+O** / **Ctrl+G** | Mở / So sánh với Git |
+| **Ctrl+L** | Đưa con trỏ vào ô lọc của Code Check hoặc Cây file |
 | **F5** | Chạy: kiểm tra lại, và so sánh lại khi đã mở hai nguồn |
 | **Ctrl+1** / **Ctrl+2** | View Code Check / So sánh |
 | **F7** / **F8** | Thay đổi trước / sau giữa các file |
